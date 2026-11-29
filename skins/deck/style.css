@@ -178,3 +178,8 @@ body { font-family: "Roboto Condensed", "Arial Narrow", system-ui, sans-serif; c
 .sheet-ok { background: #c98a1b; }
 .sheet-danger { background: #b0400b; color: #fff; }
 .message { background: #1c1b19; color: #7fffd4; border-radius: 6px; z-index: 20; }
+
+/* Kazeta s cívkami je součást přístroje – zůstává vidět i v pohledech Knihovna a Text
+   (základní CSS v nich obal skrývá; v Decku by po něm zůstalo prázdné místo). */
+.player[data-view="library"] .artwork,
+.player[data-view="lyrics"] .artwork { display: block; }

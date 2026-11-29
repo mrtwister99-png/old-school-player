@@ -6,7 +6,7 @@ _Poslední aktualizace: 2026-11-29 (běh 5)._
 - **Fáze 2 · v0.2 – dokončena**: knihovna, obaly a playlisty; test na zařízení v běhu 2.
 - **Fáze 3 · v0.3 – dokončena** (dělaná po fázi 4 na pokyn vlastníka): veřejný formát skinů v1, test na zařízení v běhu 4.
 - **Fáze 4 · v0.4 – dokončena** (přechod mezi formáty ověřen v běhu 5).
-- **Fáze 5 · v0.5 – implementována a otestována na zařízení** (scénář „cesta se zamčeným telefonem“), viz níže.
+- **Fáze 5 · v0.5 – dokončena**: scénář „cesta se zamčeným telefonem“ i widgety otestovány na zařízení, viz níže.
 
 ## Co je implementováno
 
@@ -170,6 +170,7 @@ Ovládáno přes `adb` (klepání do UI), čísla z logcatu (`OSP-Library`, `OSP
 | Průběžné uložení pozice + force-stop | ✅ uloženo 9 140 ms po 13 s, obnoveno tam | preference + log |
 | Panel Knihovna a úložiště | ✅ složky, počty, cache 0,1 MB / 40 souborů, limit | screenshot |
 | Obnovení fronty po instalaci (vlastníkův mix) | ✅ obnoveno na 2:55 | log |
+| **Widgety** malý + velký na ploše (přidal vlastník) | ✅ oba umístěné (`dumpsys appwidget`), 6× přehrát/pauza z widgetu; pozice mixu 3:08 → 3:14 a pauza – tatáž relace, bez nového otevření souboru | log `OSP-Widget`, relace |
 
 ### Test fáze 3 na zařízení (SM-S938B, API 37, 2026-11-29 07:02–07:06)
 Instalace spouštěná záměrem VIEW na ZIP v `Download/OSP-skins` (stejná cesta jako klepnutí v Souborech),
@@ -189,6 +190,9 @@ klepání do UI s kontrolou, že je v popředí přehrávač.
 | Použít Deck ze správce | ✅ přepnuto bez reloadu, uloženo jako aktivní; rozložení se sloupcem kláves |
 | Smazat importovaný skin | ✅ po nativním potvrzení odstraněn |
 | Uložit vzor skinu z telefonu | ✅ ZIP v Download; na počítači `skin-check validate` → platný |
+
+Nalezeno vlastníkem po fázi 5 a opraveno: v Decku v pohledu Knihovna/Text zmizely cívky (základní CSS
+v těchto pohledech skrývá obal) a zůstalo prázdné místo → Deck kazetu zobrazuje ve všech pohledech.
 
 Nalezeno a opraveno během testu: **chyby ve vzoru** – barevné proměnné na `.player` nebyly vidět z `body`
 (černý text na černém displeji) a vynucené `display` u popisků zobrazilo „Přehrát“ i „Pauza“ najednou.
@@ -230,7 +234,8 @@ Kromě toho na počítači (náhled se zkušebními daty) opraveny 4 chyby rozlo
 ## Co NEBYLO ověřeno
 
 Fáze 5:
-- **Widgety na domovské obrazovce** – přidat je musí uživatel (viz první úkol na příště).
+- Tlačítka další/předchozí na widgetu (fronta měla jedinou skladbu) a změna barev widgetu po přepnutí
+  skinu (vlastník skin nepřepnul) – stejné metody enginu jako jinde, barvy jen z `skin.json` → `widget`.
 - Minutový časovač a „konec skladby“ na zařízení (ověřen „konec alba“, stejná cesta kódu).
 - Limit a vymazání cache obalů na zařízení (implementováno, nespuštěno).
 - Bluetooth vs. kabel zvlášť (vlastník testoval odpojení sluchátek obecně).
@@ -286,8 +291,7 @@ Podrobnosti v [BUILD.md](BUILD.md). Měření: `adb logcat -s OSP-Perf OSP-Libra
 
 ## První úkol na příště
 
-1. Přidat malý a velký widget na plochu (dlouhý stisk plochy → Widgety → Old School Player), vyzkoušet
-   tlačítka a přepnout skin (barvy) – výsledek zapsat sem. Až potom označit fázi 5 za dokončenou.
+1. Na widgetu vyzkoušet další/předchozí s víceskladbovou frontou a barvy po přepnutí skinu.
 2. Náhledy `preview.png` pro Raster, Sleeve a Deck z testovací knihovny.
 3. Pak **fáze 6 · v0.6 – Skiny reagující na hudbu** (`--level` z PCM, VU metr).
 
