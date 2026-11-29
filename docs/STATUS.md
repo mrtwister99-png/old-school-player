@@ -1,7 +1,7 @@
 # Stav projektu
 
 _Poslední aktualizace: 2026-11-29 (běh 1)._
-Aktuální fáze: **Fáze 1 · v0.1** – implementace hotová, **ruční test na zařízení zatím neproveden**.
+Aktuální fáze: **Fáze 1 · v0.1** – implementace hotová, ruční test na zařízení **částečně** proveden (viz níže).
 
 ## Co je implementováno
 
@@ -52,17 +52,22 @@ Klíčová místa v kódu:
   bez vodorovného přetečení. Neexistující stylesheet → zůstal původní skin. Nalezené chyby (přetékání Sleeve,
   useknutý titulek Rasteru) opraveny.
 
+**Ruční test vlastníka na telefonu (2026-11-29 04:19–04:23) + kontrola logcatu a dat aplikace:**
+- Vlastník aplikaci vyzkoušel a potvrdil, že hraje a vypadá dobře (subjektivní hodnocení, bez měření).
+- Logcat: otevřeny všechny 4 testovací skladby se **správnými parametry** – 44 100 Hz/2 ch, 48 000 Hz/1 ch,
+  22 050 Hz/1 ch, 96 000 Hz/2 ch, délky přesně podle zdroje (1 984 500 / 960 000 / 132 300 / 1 440 000 framů).
+- Skladba 03 (6 s) otevřena 04:19:56.3, další 04:20:03.1 → **přirozený auto-přechod** proběhl po dohrání
+  (≈6,8 s; mezera mezi skladbami nebyla měřena).
+- Import chybných ZIPů na zařízení odmítnut se správnými hláškami: `.js` soubor, `https:` v CSS, ne-ZIP.
+- `amber.zip` nainstalován (`files/skins/amber`); uložený aktivní skin `raster`. Jeden proces, žádný pád.
+
 ## Co NEBYLO ověřeno
 
-**Skutečné přehrávání na telefonu zatím ověřeno není.** Telefon byl během běhu zamčený (PIN), takže
-neproběhl výběr složky ani žádný krok testu dokončení. Netestováno tedy:
-- zvuk z `AudioTrack`, správné frekvence 22,05/44,1/48/96 kHz, mono/stereo;
-- přepnutí skinu během hraní bez výpadku zvuku;
-- auto-přechod a dohrání posledního tónu (zejména krátká skladba 03);
-- notifikace / zamčená obrazovka / systémové play-pause, chování po rotaci a návratu do aplikace;
-- import ZIPu přes systémový výběr souboru a chybové hlášky na zařízení;
-- prázdná složka;
-- vykreslení ve skutečném Android WebView (náhled byl jen v desktopovém Chromiu).
+- Přepnutí skinu během hraní **bez výpadku zvuku** – vlastník neohlásil problém, ale underruny
+  (`dumpsys media.audio_flinger`) nebyly měřeny.
+- Pauza ze zamčené obrazovky / notifikace a návrat do aplikace, rotace během hraní (v logu není doklad).
+- Prázdná složka na zařízení (v logu není doklad).
+- Zda pauza v posledních ~0,25 s skladby funguje okamžitě (známé omezení).
 
 ## Ruční test na zařízení (provést a výsledky zapsat sem)
 
@@ -97,5 +102,5 @@ Podrobnosti v [BUILD.md](BUILD.md).
 
 ## První úkol na příště
 
-Provést **ruční test na zařízení** podle seznamu výše (telefon musí být odemčený), opravit nalezené chyby
-a zapsat výsledky do této sekce. Teprve po úspěšném testu označit fázi 1 za dokončenou.
+Dokončit zbývající body ručního testu: kroky 4 (s měřením underrunů), 6, 7 a 9 ze seznamu výše.
+Po jejich úspěchu označit fázi 1 za dokončenou a začít fázi 2.
