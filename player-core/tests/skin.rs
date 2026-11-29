@@ -164,6 +164,31 @@ fn builtin_and_example_skins_pass_the_public_contract() {
     // Vzor pro autory musí projít pravidly pro komunitní skiny (bez výjimek pro vestavěné).
     let starter = skin::read_dir(&root.join("skins/starter"), Options::default()).unwrap_or_else(|e| panic!("skins/starter: {e}"));
     assert_eq!(starter.manifest.id, "muj-skin");
+    // Příklady pro autory (docs/CREATE_SKIN.md) musí projít jako komunitní skiny.
+    let mut examples = 0;
+    for e in std::fs::read_dir(root.join("skins/examples")).unwrap().flatten() {
+        let pkg = skin::read_dir(&e.path(), Options::default()).unwrap_or_else(|err| panic!("{}: {err}", e.path().display()));
+        assert!(pkg.manifest.id.starts_with("priklad-"));
+        examples += 1;
+    }
+    assert_eq!(examples, 5);
     let amber = skin::read_dir(&root.join("tests/fixtures/skins/amber"), Options::default()).unwrap();
     assert_eq!(amber.manifest.id, "amber");
+}
+
+/// Chyba v CSS i v manifestu nese řádek (pro nástroje autorů); komentáře řádky neposunou.
+#[test]
+fn rejections_carry_line_numbers() {
+    let rej = |m: &str, css: &str| {
+        skin::read_zip(&zip(&[("skin.json", m.as_bytes()), ("style.css", css.as_bytes()), ("img/bg.png", &[1])]), Options::default())
+            .unwrap_err()
+    };
+    let css = "/* hlavička\n   na dva řádky */\n.a { color: red; }\n\n.b { background: url(chybi.png); }\n";
+    let r = rej(MANIFEST, css);
+    assert_eq!((r.code, r.file.as_deref(), r.line), ("css-missing-file", Some("style.css"), Some(5)));
+    assert!(r.to_string().contains("style.css:5:"), "{r}");
+    assert_eq!(skin::read_zip(&zip(&[("skin.json", MANIFEST.as_bytes()), ("style.css", b"a{}\n@import x;")]), Options::default()).unwrap_err().line, Some(2));
+    let r = rej("{\n  \"format\": 1,\n  \"id\": \"x1\"\n  \"name\": \"chybí čárka\"\n}", ".a{}");
+    assert_eq!((r.code, r.line), ("bad-manifest", Some(4)));
+    assert_eq!(r.to_json()["line"], 4);
 }

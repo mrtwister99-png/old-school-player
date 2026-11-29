@@ -9,7 +9,16 @@ stejné příkazy, stejnou frontu a stejný motor.
 - **UI v HTML/CSS** (`ui/`) ve WebView, **skiny** (`skins/`) jako deklarativní balíčky bez JavaScriptu.
 - Bez účtu, bez internetu (aplikace nemá oprávnění INTERNET).
 
-Stav: **v0.6 – knihovna, gapless, EQ, veřejné skiny v1, widgety, časovač a skiny reagující na hudbu (prototyp ve vývoji).** Viz [docs/STATUS.md](docs/STATUS.md) a [docs/ROADMAP.md](docs/ROADMAP.md).
+Stav: **v0.7 – knihovna, gapless, EQ, veřejné skiny v1, widgety, časovač, skiny reagující na hudbu a nástroje pro autory skinů (prototyp ve vývoji).** Viz [docs/STATUS.md](docs/STATUS.md) a [docs/ROADMAP.md](docs/ROADMAP.md).
+
+## Chci si udělat vlastní skin
+
+1. V aplikaci ☰ Nabídka → **Uložit vzor skinu (ZIP)** (nebo `osp-skin new muj-skin`).
+2. Uprav `style.css` – třeba přesuň ovládání: v `grid-template-areas` přesuň řádek `"transport"`.
+3. Zabal do ZIPu (nebo `osp-skin pack muj-skin`) a otevři ho v telefonu.
+
+Podrobně, včetně náhledu na počítači a živého náhledu v telefonu: **[Vytvoř si vlastní skin](docs/CREATE_SKIN.md)**.
+Pět malých hotových příkladů je ve [skins/examples](skins/examples).
 
 ## Dokumentace
 

@@ -44,7 +44,8 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 ```sh
 cd player-core && cargo test                     # dekodér MP3/FLAC a knihovna (SQLite, tagy) nad tests/fixtures
-cd player-core && cargo run --bin skin-check -- validate <složka|zip>   # validátor skinů (stejný jako v aplikaci)
+cd player-core && cargo run --bin osp-skin -- validate <složka|zip>     # validátor skinů (stejný jako v aplikaci)
+cd player-core && cargo build --release --bin osp-skin                 # nástroj pro autory skinů (docs/CREATE_SKIN.md)
 ```
 
 ## Pomocné skripty

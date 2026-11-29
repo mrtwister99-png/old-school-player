@@ -1,0 +1,52 @@
+/* Příklad 5 – VU metr.
+   Slot .meter je ve výchozím stavu skrytý; skin ho zobrazí a výšku sloupců řídí
+   proměnnými --level, --bass, --mid, --treble (0–1, ze skutečného zvuku).
+   Ukazuje: calc() s proměnnými, data-viz (vypnutá vizualizace = měřič skrytý),
+   klidný režim data-motion="calm". */
+
+html, body { background: #111317; }
+body { color: #dfe6ee; }
+
+.player {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: "display" "meter" "timeline" "transport" "views" "main";
+  grid-template-rows: auto auto auto auto auto minmax(0, 1fr);
+  gap: 10px;
+  height: 100%;
+}
+.artwork, .modes { display: none; }
+.display { grid-area: display; }
+.timeline { grid-area: timeline; }
+.transport { grid-area: transport; display: flex; gap: 6px; }
+.transport .btn { flex: 1; min-height: 44px; background: #222731; border: 0; border-radius: 8px; }
+.views { grid-area: views; }
+.queue, .library, .lyrics { grid-area: main; }
+
+.meter {
+  grid-area: meter;
+  display: flex;                       /* zobrazit (base.css ho skrývá) */
+  align-items: flex-end;
+  gap: 10px;
+  height: 120px;
+  padding: 8px;
+  background: #0a0c0f;
+  border-radius: 8px;
+}
+.meter-bar {
+  flex: 1;
+  height: 100%;
+  background: linear-gradient(to top, #3ddc97 0 60%, #f5c542 60% 85%, #ff5a3c 85%);
+  /* Ořízne sloupec shora podle hodnoty – žádný JavaScript. */
+  clip-path: inset(calc((1 - var(--v)) * 100%) 0 0 0);
+  transition: clip-path 50ms linear;
+}
+.meter-level { --v: var(--level); }
+.meter-bass { --v: var(--bass); }
+.meter-mid { --v: var(--mid); }
+.meter-treble { --v: var(--treble); }
+/* Klidný režim: pomalejší a plynulejší. */
+.player[data-motion="calm"] .meter-bar { transition: clip-path 400ms ease-out; }
+/* V knihovně a v malém okně měřič nepotřebujeme. */
+.player[data-view="library"] .meter,
+.player[data-size="mini"] .meter { display: none; }

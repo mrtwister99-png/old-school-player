@@ -30,27 +30,39 @@ pub struct Rejection {
     pub code: &'static str,
     pub message: String,
     pub file: Option<String>,
+    /// Řádek v souboru (od 1), pokud ho lze určit (CSS, JSON manifestu).
+    pub line: Option<usize>,
 }
 
 impl Rejection {
-    fn new(code: &'static str, message: impl Into<String>) -> Self {
-        Rejection { code, message: message.into(), file: None }
+    pub fn new(code: &'static str, message: impl Into<String>) -> Self {
+        Rejection { code, message: message.into(), file: None, line: None }
     }
-    fn at(code: &'static str, file: &str, message: impl Into<String>) -> Self {
-        Rejection { code, message: message.into(), file: Some(file.to_string()) }
+    pub fn at(code: &'static str, file: &str, message: impl Into<String>) -> Self {
+        Rejection { code, message: message.into(), file: Some(file.to_string()), line: None }
+    }
+    pub fn with_line(mut self, line: usize) -> Self {
+        self.line = Some(line);
+        self
     }
     pub fn to_json(&self) -> Value {
-        json!({"ok": false, "code": self.code, "message": self.message, "file": self.file})
+        json!({"ok": false, "code": self.code, "message": self.message, "file": self.file, "line": self.line})
     }
 }
 
 impl std::fmt::Display for Rejection {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match &self.file {
-            Some(file) => write!(f, "[{}] {}: {}", self.code, file, self.message),
-            None => write!(f, "[{}] {}", self.code, self.message),
+        match (&self.file, self.line) {
+            (Some(file), Some(line)) => write!(f, "[{}] {}:{}: {}", self.code, file, line, self.message),
+            (Some(file), None) => write!(f, "[{}] {}: {}", self.code, file, self.message),
+            _ => write!(f, "[{}] {}", self.code, self.message),
         }
     }
+}
+
+/// Číslo řádku (od 1) pro bajtovou pozici v textu.
+fn line_of(text: &str, byte: usize) -> usize {
+    text.as_bytes()[..byte.min(text.len())].iter().filter(|&&b| b == b'\n').count() + 1
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -285,7 +297,7 @@ fn opt_text(v: &Value, key: &str, max: usize) -> Result<Option<String>, Rejectio
 
 pub fn parse_manifest(bytes: &[u8], opts: Options) -> Result<Manifest, Rejection> {
     let v: Value = serde_json::from_slice(bytes)
-        .map_err(|e| Rejection::at("bad-manifest", "skin.json", format!("není platný JSON ({e})")))?;
+        .map_err(|e| Rejection::at("bad-manifest", "skin.json", format!("není platný JSON ({e})")).with_line(e.line().max(1)))?;
     if !v.is_object() {
         return Err(Rejection::at("bad-manifest", "skin.json", "musí obsahovat objekt { … }"));
     }
@@ -334,14 +346,18 @@ pub fn parse_manifest(bytes: &[u8], opts: Options) -> Result<Manifest, Rejection
 
 // ----------------------------------------------------------------------- CSS
 
+/// Nahradí komentáře mezerami; konce řádků zachová, aby pozice odpovídaly řádkům originálu.
 fn strip_comments(css: &str) -> String {
     let mut out = String::with_capacity(css.len());
     let mut rest = css;
     while let Some(start) = rest.find("/*") {
         out.push_str(&rest[..start]);
+        let body_end = rest[start + 2..].find("*/").map(|e| start + 2 + e + 2);
+        let comment = &rest[start..body_end.unwrap_or(rest.len())];
         out.push(' ');
-        match rest[start + 2..].find("*/") {
-            Some(end) => rest = &rest[start + 2 + end + 2..],
+        out.extend(comment.chars().filter(|&c| c == '\n'));
+        match body_end {
+            Some(end) => rest = &rest[end..],
             None => {
                 rest = "";
                 break;
@@ -352,8 +368,8 @@ fn strip_comments(css: &str) -> String {
     out
 }
 
-/// Vrací obsah všech `url(...)` v CSS (bez uvozovek).
-fn urls(css: &str) -> Vec<String> {
+/// Vrací obsah všech `url(...)` v CSS (bez uvozovek) s bajtovou pozicí.
+fn urls(css: &str) -> Vec<(usize, String)> {
     let lower = css.to_ascii_lowercase();
     let mut out = Vec::new();
     let mut from = 0;
@@ -362,7 +378,7 @@ fn urls(css: &str) -> Vec<String> {
         let Some(end_rel) = css[start..].find(')') else { break };
         let raw = css[start..start + end_rel].trim();
         let unq = raw.trim_matches(|c| c == '"' || c == '\'').trim();
-        out.push(unq.to_string());
+        out.push((start, unq.to_string()));
         from = start + end_rel + 1;
     }
     out
@@ -371,13 +387,13 @@ fn urls(css: &str) -> Vec<String> {
 fn check_css(css_raw: &str, files: &BTreeMap<String, Vec<u8>>) -> Result<(), Rejection> {
     let css = strip_comments(css_raw);
     let lower = css.to_ascii_lowercase();
-    let reject = |code, msg: String| Err(Rejection::at(code, "style.css", msg));
-    if lower.contains("@import") {
-        return reject("css-import", "@import není povolen – vše dej do jednoho style.css".into());
+    let reject = |code, at: usize, msg: String| Err(Rejection::at(code, "style.css", msg).with_line(line_of(&css, at)));
+    if let Some(i) = lower.find("@import") {
+        return reject("css-import", i, "@import není povolen – vše dej do jednoho style.css".into());
     }
     for bad in ["expression(", "javascript:", "-moz-binding", "behavior:", "vbscript:"] {
-        if lower.contains(bad) {
-            return reject("css-active", format!("konstrukce „{bad}“ není povolena"));
+        if let Some(i) = lower.find(bad) {
+            return reject("css-active", i, format!("konstrukce „{bad}“ není povolena"));
         }
     }
     // Schémata i mimo url() (např. image-set("https://…")). „content:“ je CSS vlastnost, schéma je až „content://“.
@@ -385,14 +401,14 @@ fn check_css(css_raw: &str, files: &BTreeMap<String, Vec<u8>>) -> Result<(), Rej
         if let Some(i) = lower.find(scheme) {
             let prev = lower[..i].chars().last();
             if prev.is_none_or(|c| !c.is_ascii_alphanumeric() && c != '-') {
-                return reject("css-external", format!("odkaz se schématem „{scheme}“ není povolen – skin nesmí komunikovat se sítí ani číst soubory telefonu"));
+                return reject("css-external", i, format!("odkaz se schématem „{scheme}“ není povolen – skin nesmí komunikovat se sítí ani číst soubory telefonu"));
             }
         }
     }
-    if lower.contains("src(") {
-        return reject("css-active", "funkce src() není povolena – použij url() s relativní cestou".into());
+    if let Some(i) = lower.find("src(") {
+        return reject("css-active", i, "funkce src() není povolena – použij url() s relativní cestou".into());
     }
-    for u in urls(&css) {
+    for (at, u) in urls(&css) {
         if u.is_empty() || u.starts_with('#') {
             continue;
         }
@@ -400,19 +416,19 @@ fn check_css(css_raw: &str, files: &BTreeMap<String, Vec<u8>>) -> Result<(), Rej
         if ul.starts_with("data:") {
             let ok = ["data:image/png", "data:image/jpeg", "data:image/gif", "data:image/webp"].iter().any(|p| ul.starts_with(p));
             if !ok {
-                return reject("css-external", format!("data: odkaz „{}…“ – povoleny jsou jen data:image/png|jpeg|gif|webp", &u.chars().take(30).collect::<String>()));
+                return reject("css-external", at, format!("data: odkaz „{}…“ – povoleny jsou jen data:image/png|jpeg|gif|webp", &u.chars().take(30).collect::<String>()));
             }
             continue;
         }
         if u.starts_with("//") || u.contains(':') {
-            return reject("css-external", format!("externí odkaz „{}“ není povolen", u.chars().take(60).collect::<String>()));
+            return reject("css-external", at, format!("externí odkaz „{}“ není povolen", u.chars().take(60).collect::<String>()));
         }
         let path = u.split(['?', '#']).next().unwrap_or("").trim_start_matches("./");
         if path.starts_with('/') || path.split('/').any(|s| s == "..") {
-            return reject("css-outside", format!("odkaz „{u}“ míří mimo skin"));
+            return reject("css-outside", at, format!("odkaz „{u}“ míří mimo skin"));
         }
         if !files.contains_key(path) {
-            return reject("css-missing-file", format!("odkazovaný soubor „{path}“ v balíčku chybí"));
+            return reject("css-missing-file", at, format!("odkazovaný soubor „{path}“ v balíčku chybí"));
         }
     }
     Ok(())

@@ -33,6 +33,24 @@ class App : Application() {
     private val main = Handler(Looper.getMainLooper())
     private val io = Executors.newSingleThreadExecutor { Thread(it, "osp-persist") }
 
+    /**
+     * Vývojový náhled skinu (`osp-skin device`). Jen v debug buildu: přijímač je v src/debug
+     * a tady se navíc kontroluje příznak debuggable. Neukládá se – platí do restartu procesu.
+     */
+    var devSkin: cz.osp.player.skins.SkinEntry? = null
+    var devSkinListener: ((Result<cz.osp.player.skins.SkinEntry>) -> Unit)? = null
+    val isDebuggable: Boolean
+        get() = (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+
+    fun onDevSkinPushed() {
+        if (!isDebuggable) return
+        val r = runCatching { skins.loadDevSkin() }
+        r.onSuccess { devSkin = it }
+        r.onFailure { android.util.Log.w("OSP-DevSkin", "náhled skinu odmítnut: ${it.message}") }
+        r.onSuccess { android.util.Log.i("OSP-DevSkin", "náhled skinu: ${it.name} ${it.href}") }
+        devSkinListener?.invoke(r)
+    }
+
     override fun onCreate() {
         super.onCreate()
         engine = PlayerEngine(this)

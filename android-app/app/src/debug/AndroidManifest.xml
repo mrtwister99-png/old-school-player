@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Jen debug build: vývojový kanál pro živý náhled skinu (osp-skin device).
+     Release build tento přijímač vůbec neobsahuje. Poslat mu broadcast smí jen držitel
+     oprávnění DUMP – tedy adb shell na připojeném počítači, ne jiné aplikace v telefonu. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <receiver
+            android:name=".dev.DevSkinReceiver"
+            android:exported="true"
+            android:permission="android.permission.DUMP">
+            <intent-filter>
+                <action android:name="cz.osp.player.dev.SKIN" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>

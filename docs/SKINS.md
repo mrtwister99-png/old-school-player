@@ -67,7 +67,9 @@ Pravidla pro `style.css`:
 | `expression()`, `javascript:`, `-moz-binding`, `behavior:`, `src()` | `css-active` |
 
 Další kódy: `not-zip`, `duplicate`, `missing-manifest`, `missing-css`, `bad-manifest`, `bad-css`, `reserved-id`.
-Kontrolu dělá `player-core/src/skin.rs` – v aplikaci i v nástroji `skin-check` (viz CREATE_SKIN.md).
+Kontrolu dělá `player-core/src/skin.rs` – v aplikaci i v nástroji `osp-skin` (viz CREATE_SKIN.md).
+Odmítnutí nese `code`, `message`, `file` a u CSS a chybného JSON v `skin.json` i `line` (řádek od 1;
+komentáře řádky neposouvají).
 
 I kdyby něco prošlo, stránka má CSP bez sítě a cizích skriptů, WebView blokuje všechny požadavky mimo
 aplikaci a aplikace nemá oprávnění INTERNET. Skin nemá přístup k nativnímu rozhraní (jen vlastní JS

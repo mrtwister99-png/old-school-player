@@ -1,0 +1,56 @@
+/* Příklad 3 – dominantní obal.
+   Obal alba přes celou šířku; název a čas leží přímo na něm.
+   Ukazuje: data-cover (true/false), typografickou kartu bez obalu (--art-hue),
+   překrytí – dvě části ve stejné grid-area. */
+
+html, body { background: #000; }
+body { color: #fff; }
+
+.player {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas:
+    "cover"
+    "timeline"
+    "transport"
+    "views"
+    "main";
+  grid-template-rows: auto auto auto auto minmax(0, 1fr);
+  gap: 8px;
+  height: 100%;
+  padding: 0 0 10px;
+}
+.artwork, .display { grid-area: cover; }        /* displej leží PŘES obal */
+.artwork-card { width: 100%; max-height: 58vh; margin: 0 auto; border-radius: 0; }
+/* Bez obalu: typografická karta v odstínu podle názvu. */
+.player[data-cover="false"] .artwork-card { background: hsl(var(--art-hue) 45% 30%); }
+.artwork-initial { font-size: 40vw; font-weight: 900; opacity: .25; }
+.player[data-cover="true"] .artwork-initial { display: none; }   /* s obalem písmeno nepotřebujeme */
+.artwork-title { display: none; }
+
+.display {
+  align-self: end;
+  z-index: 1;
+  padding: 40px 16px 12px;
+  background: linear-gradient(transparent, #000d);
+}
+.display-title { font-size: 24px; font-weight: 800; }
+.display-artist { opacity: .85; }
+.display-meta { display: none; }
+.display-time { font-variant-numeric: tabular-nums; opacity: .8; }
+
+.timeline, .transport, .views, .queue, .library, .lyrics { margin: 0 12px; }
+.timeline { grid-area: timeline; }
+.transport { grid-area: transport; display: flex; gap: 8px; }
+.views { grid-area: views; }
+.modes { display: none; }
+.queue, .library, .lyrics { grid-area: main; }
+.btn { flex: 1; min-height: 48px; background: #ffffff1a; border: 0; border-radius: 24px; }
+/* Popisky jen pro čtečku obrazovky (display: none by přebil stav přehrávání). */
+.btn .label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.btn-play-pause { background: #fff; color: #000; }
+
+/* V knihovně a textu obal zmizí (base.css); displej zůstane jako lišta. */
+.player[data-view="library"] .display,
+.player[data-view="lyrics"] .display { padding-top: 12px; background: #111; }
+.player[data-size="mini"] .artwork { display: none; }

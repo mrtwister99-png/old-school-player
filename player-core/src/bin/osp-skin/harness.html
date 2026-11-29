@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>osp-skin – náhled skinu</title>
+  <link rel="stylesheet" href="harness.css">
+  <script src="harness.js" defer></script>
+</head>
+<body>
+  <header class="bar">
+    <strong>osp-skin · náhled</strong>
+    <span class="skin-name" id="skinName">–</span>
+    <span class="hint">Ukázková data, žádný zvuk. Stejné HTML, CSS a JS jako aplikace.</span>
+  </header>
+
+  <div id="error" class="error" hidden role="alert">
+    <div class="error-title">Chyba ve skinu – náhled ukazuje poslední funkční verzi</div>
+    <div class="error-where" id="errorWhere"></div>
+    <div class="error-msg" id="errorMsg"></div>
+  </div>
+
+  <div class="layout">
+    <aside class="panel" aria-label="Ovládání náhledu">
+      <fieldset>
+        <legend>Velikost okna</legend>
+        <select id="size">
+          <option value="412x915">Telefon na výšku (412×915)</option>
+          <option value="360x740">Malý telefon (360×740)</option>
+          <option value="915x412">Telefon na šířku (915×412) – mini</option>
+          <option value="412x460">Rozdělená obrazovka (412×460) – mini</option>
+          <option value="800x1280">Tablet (800×1280)</option>
+        </select>
+      </fieldset>
+
+      <fieldset>
+        <legend>Přehrávání</legend>
+        <label><input type="radio" name="status" value="playing" checked> hraje</label>
+        <label><input type="radio" name="status" value="paused"> pauza</label>
+        <label><input type="radio" name="status" value="loading"> načítá se</label>
+        <label><input type="radio" name="status" value="error"> chyba</label>
+        <label><input type="radio" name="status" value="empty"> prázdná fronta</label>
+        <label><input type="checkbox" id="cover" checked> skladba má obal</label>
+        <label><input type="checkbox" id="lyrics" checked> skladba má text</label>
+        <label><input type="checkbox" id="longTitle"> dlouhý název</label>
+        <label><input type="checkbox" id="sleep"> časovač spánku</label>
+      </fieldset>
+
+      <fieldset>
+        <legend>Pohled</legend>
+        <div class="row">
+          <button type="button" data-view="player">Přehrávač</button>
+          <button type="button" data-view="library">Knihovna</button>
+          <button type="button" data-view="lyrics">Text</button>
+        </div>
+      </fieldset>
+
+      <fieldset>
+        <legend>Měřič (--level, --bass, --mid, --treble)</legend>
+        <label><input type="radio" name="meter" value="sim" checked> simulace (ne skutečný zvuk)</label>
+        <label><input type="radio" name="meter" value="manual"> ručně</label>
+        <div id="meterManual" class="sliders">
+          <label>level <input type="range" min="0" max="1" step="0.01" value="0.7" data-m="0"></label>
+          <label>bass <input type="range" min="0" max="1" step="0.01" value="0.6" data-m="1"></label>
+          <label>mid <input type="range" min="0" max="1" step="0.01" value="0.5" data-m="2"></label>
+          <label>treble <input type="range" min="0" max="1" step="0.01" value="0.3" data-m="3"></label>
+        </div>
+        <label><input type="checkbox" id="viz" checked> vizualizace zapnutá (data-viz)</label>
+        <label><input type="checkbox" id="calm"> klidný režim (data-motion="calm")</label>
+        <label><input type="checkbox" id="fullscreen"> celá obrazovka (data-fullscreen)</label>
+      </fieldset>
+
+      <fieldset>
+        <legend>Stav stránky</legend>
+        <pre id="attrs" class="attrs"></pre>
+      </fieldset>
+    </aside>
+
+    <section class="stage">
+      <div class="device" id="device">
+        <iframe id="app" src="/app/index.html" title="Náhled skinu"></iframe>
+      </div>
+      <p class="log" id="log" aria-live="polite"></p>
+    </section>
+  </div>
+</body>
+</html>

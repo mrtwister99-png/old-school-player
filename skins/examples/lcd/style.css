@@ -1,0 +1,26 @@
+/* Příklad 1 – LCD displej.
+   Mění jen .display: zbytek přehrávače zůstává ze základního vzhledu (base.css).
+   Ukazuje: písmo s pevnou šířkou čísel, stav ze data-state, efekt podsvícení. */
+
+.display {
+  padding: 12px 14px;
+  background: #2b1d05;
+  color: #ffb000;
+  border: 3px solid #120c02;
+  border-radius: 6px;
+  font-family: "Roboto Mono", "Droid Sans Mono", monospace;
+  text-transform: uppercase;
+  text-shadow: 0 0 6px #ffb00099;            /* „svítící“ segmenty */
+  box-shadow: inset 0 0 24px #000c;
+}
+.display-title { font-size: 18px; font-weight: bold; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.display-artist, .display-meta { font-size: 12px; opacity: .8; }
+.display-meta { display: flex; gap: 12px; }
+.display-time { font-size: 30px; font-variant-numeric: tabular-nums; text-align: right; }
+
+/* Stav přehrávače: při pauze čas pomalu bliká, při chybě displej zčervená. */
+.player[data-state="paused"] .display-time { animation: lcd-blink 1s steps(2) infinite; }
+.player[data-state="error"] .display { color: #ff5a3c; text-shadow: 0 0 6px #ff5a3c99; }
+@keyframes lcd-blink { 50% { opacity: .25; } }
+/* Klidný režim: žádné blikání. */
+.player[data-motion="calm"] .display-time { animation: none; }

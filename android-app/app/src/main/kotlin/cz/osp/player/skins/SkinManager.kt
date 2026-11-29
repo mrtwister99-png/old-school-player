@@ -13,8 +13,24 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 /** Skin odmítnutý validátorem; [code] je stabilní kód z docs/SKINS.md. */
-class SkinRejected(val code: String, message: String, val file: String? = null) :
-    Exception(if (file != null) "$file: $message" else message)
+class SkinRejected(val code: String, message: String, val file: String? = null, val line: Int? = null) :
+    Exception(
+        when {
+            file != null && line != null -> "$file, řádek $line: $message"
+            file != null -> "$file: $message"
+            else -> message
+        },
+    ) {
+    companion object {
+        /** Z JSON odpovědi validátoru (`{"ok":false,"code",…,"file","line"}`). */
+        fun from(r: JSONObject) = SkinRejected(
+            r.optString("code"),
+            r.optString("message"),
+            r.optString("file").takeIf { !r.isNull("file") && it.isNotEmpty() },
+            if (r.has("line") && !r.isNull("line")) r.optInt("line") else null,
+        )
+    }
+}
 
 data class SkinEntry(
     val id: String,
@@ -111,7 +127,7 @@ class SkinManager(context: Context) {
         try {
             val r = JSONObject(NativeCore.nativeSkinInstall(bytes, tmp.absolutePath))
             if (!r.optBoolean("ok")) {
-                throw SkinRejected(r.optString("code"), r.optString("message"), r.optString("file").takeIf { !r.isNull("file") && it.isNotEmpty() })
+                throw SkinRejected.from(r)
             }
             val id = r.getJSONObject("manifest").getString("id")
             val target = File(userSkinsDir, id)
@@ -140,6 +156,35 @@ class SkinManager(context: Context) {
         return ok
     }
 
+    // ------------------------------------------------------------ vývojový náhled
+    // Jen debug build: `osp-skin device` zapíše přes `adb run-as` do files/devskin-in/ skin.zip
+    // a status.json a pošle broadcast vývojovému přijímači (existuje jen v src/debug).
+    // Skin se znovu ověří tady stejným validátorem a rozbalí do files/devskin/<čas>/.
+    // Nikdy se neuloží jako aktivní skin – po restartu aplikace platí normální volba.
+
+    val devInDir: File = File(app.filesDir, "devskin-in")
+    val devDir: File = File(app.filesDir, "devskin")
+
+    fun loadDevSkin(): SkinEntry {
+        val status = JSONObject(File(devInDir, "status.json").readText())
+        if (!status.optBoolean("ok")) throw SkinRejected.from(status)
+        val bytes = File(devInDir, "skin.zip").readBytes()
+        devDir.mkdirs()
+        val stamp = System.currentTimeMillis().toString()
+        val target = File(devDir, stamp)
+        val r = JSONObject(NativeCore.nativeSkinInstall(bytes, target.absolutePath))
+        if (!r.optBoolean("ok")) {
+            target.deleteRecursively()
+            throw SkinRejected.from(r)
+        }
+        // Předchozí verzi nechat (stránka ji používá, dokud se nová nenačte), starší smazat.
+        devDir.listFiles().orEmpty().sortedByDescending { it.name }.drop(2).forEach { it.deleteRecursively() }
+        val m = r.getJSONObject("manifest")
+        val preview = PREVIEWS.firstOrNull { File(target, it).isFile }
+        return entryFrom(m, false, "/devskin/$stamp/style.css", preview?.let { "/devskin/$stamp/$it" })
+            .copy(id = DEV_PREFIX + m.getString("id"))
+    }
+
     /** Zapíše vzorový skin (assets/skins/starter) jako ZIP. */
     fun exportStarter(out: OutputStream) {
         ZipOutputStream(out).use { zip ->
@@ -166,6 +211,8 @@ class SkinManager(context: Context) {
     companion object {
         /** Pořadí = pořadí v nabídce; první je výchozí. */
         val BUILTIN_IDS = listOf("raster", "sleeve", "deck")
+        /** Id vývojového náhledu ve stránce; takový skin se nikdy neuloží jako aktivní. */
+        const val DEV_PREFIX = "dev:"
         private val PREVIEWS = listOf("preview.png", "preview.jpg", "preview.webp")
         private const val MAX_ZIP_BYTES = 8 * 1024 * 1024
     }

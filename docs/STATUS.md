@@ -1,6 +1,6 @@
 # Stav projektu
 
-_Poslední aktualizace: 2026-11-29 (běh 6)._
+_Poslední aktualizace: 2026-11-29 (běh 7)._
 
 - **Fáze 1 · v0.1 – dokončena** (test na zařízení proveden v běhu 1).
 - **Fáze 2 · v0.2 – dokončena**: knihovna, obaly a playlisty; test na zařízení v běhu 2.
@@ -8,6 +8,8 @@ _Poslední aktualizace: 2026-11-29 (běh 6)._
 - **Fáze 4 · v0.4 – dokončena** (přechod mezi formáty ověřen v běhu 5).
 - **Fáze 5 · v0.5 – dokončena**: scénář „cesta se zamčeným telefonem“ i widgety otestovány na zařízení, viz níže.
 - **Fáze 6 · v0.6 – dokončena**: skiny reagující na hudbu, test a měření zátěže na zařízení, viz níže.
+- **Fáze 7 · v0.7 – dokončena**: nástroj `osp-skin` pro autory, náhled na počítači i živě v telefonu (jen debug),
+  pět příkladů, dokumentace; scénář autora ověřen na zařízení, viz níže (s výhradami v „Co NEBYLO ověřeno“).
 
 ## Co je implementováno
 
@@ -42,6 +44,31 @@ skiny Raster a Sleeve, přepnutí skinu za běhu s rollbackem, bezpečný import
   správa složek mezi nimi nejsou.
 - Skiny Raster a Sleeve mají vlastní podobu knihovny (Raster: hustý zelený seznam bez náhledů; Sleeve:
   dlaždice alb s obaly, přehrávač jako lišta dole).
+
+### Fáze 7 (v0.7) – nástroje pro autory skinů
+- **Čísla řádků v chybách validátoru** (`player-core/src/skin.rs`): odmítnutí nese `line` u CSS (pozice
+  v souboru, komentáře řádky neposouvají) i u chybného JSON v `skin.json`. Aplikace ho ukazuje v hlášce
+  („style.css, řádek 22: …“).
+- **`osp-skin`** (`player-core/src/bin/osp-skin/`, nahrazuje `skin-check`): `new`, `validate`, `pack`,
+  `preview`, `device`. Vzor, `ui/index.html`, `base.css` a `app.js` má zabudované (`include_str!`) –
+  náhled používá přesně stejné UI jako aplikace. Jeden soubor bez dalších závislostí.
+- **`preview`**: HTTP server jen na 127.0.0.1 (std, bez knihoven). Rámec „telefonu“ (iframe se stejným
+  `index.html` a stejnou CSP, jen s přidaným `bridge.js` místo nativní strany), panel stavů (velikosti okna
+  včetně `mini`, hraje/pauza/načítá/chyba/prázdná fronta, obal, text, dlouhý název, časovač, pohledy, měřič
+  simulace/ručně – výslovně označeno „ne skutečný zvuk“, viz/calm/fullscreen, výpis `data-…`). Hlídání
+  změn souborů; vždy se servíruje **poslední funkční verze**, chyba se ukáže se souborem, řádkem a důvodem.
+- **`device`** (živý náhled v telefonu): nástroj skin ověří, zabalí a přes `adb exec-in run-as` zapíše do
+  `files/devskin-in/` (umask 077, zápis přes `.part`, kontrola velikosti, přejmenování), pak broadcast.
+  Přijímač `DevSkinReceiver` je jen v `src/debug` a chráněný oprávněním `DUMP` (smí jen `adb shell`).
+  Aplikace skin znovu ověří Rustem, rozbalí do `files/devskin/<čas>/` a obslouží cestou `/devskin/` –
+  ta je zaregistrovaná jen při `FLAG_DEBUGGABLE`. Náhled se neukládá jako aktivní skin (id `dev:…`).
+  Při chybě hláška v aplikaci a zůstává poslední funkční vzhled.
+- **Release build ověřen**: v `app-release-unsigned.apk` není přijímač v manifestu ani v kódu (dex),
+  aplikace není debuggable, oprávnění beze změny (žádné INTERNET).
+- **Pět příkladů** `skins/examples/` (lcd, velka-pauza, obal, fronta, vu-metr), každý ~30–60 řádků
+  s komentářem, co ukazuje; v automatickém testu jako komunitní skiny.
+- **Dokumentace**: `docs/CREATE_SKIN.md` přepsán (cesta bez nástrojů i s nimi, náhledy, příklady, past
+  s `display: none` u popisků), README „Chci si udělat vlastní skin“, SKINS.md (`line`), BUILD.md.
 
 ### Fáze 6 (v0.6) – skiny reagující na hudbu
 - **Měřič v Rustu** (`player-core/src/meter.rs`): `--level` (RMS → −60…0 dBFS → 0–1), `--bass` (< 250 Hz),
@@ -86,7 +113,7 @@ skiny Raster a Sleeve, přepnutí skinu za běhu s rollbackem, bezpečný import
   zprávu a soubor. Kotlinový validátor odstraněn (jeho testy převedeny do Rustu).
 - **`skin.json` v1**: `format` (verze formátu, teď 1; vyšší → výzva k aktualizaci), `id`, `name`,
   `version` (verze skinu), volitelně `author`, `description`; neznámé klíče se ignorují.
-- **Nástroj `skin-check`** (`cargo run --bin skin-check -- validate|pack …`) – stejný kód jako aplikace.
+- **Nástroj `skin-check`** – stejný kód jako aplikace (od v0.7 nahrazen nástrojem `osp-skin`).
 - **Instalace** přes Soubory (VIEW `application/zip`) i Sdílet (SEND), vždy s potvrzením; ze správce.
   Aktualizace stejného `id` nahradí starou verzi až po úspěšné kontrole (dočasná složka + výměna).
 - **Správce skinů** (☰ → Skiny…): náhled (`preview.png|jpg|webp`, jinak karta), autor, verze, popis,
@@ -139,7 +166,11 @@ skiny Raster a Sleeve, přepnutí skinu za běhu s rollbackem, bezpečný import
   ztrátového kódování ~2,4× běžného kroku vs. ~46× při chybějícím kusu), DSP (plochý EQ bitově beze změny,
   +12 dB na 1 kHz = 3,98×, vzdálené pásmo ≈1×, −12 dB = 0,25×, limiter ≤ 1,0, crossfade, ReplayGain se
   špičkou), LRC parser (3), ReplayGain + `.lrc` v knihovně.
-- `cd android-app && ./gradlew testDebugUnitTest` – **15/15** (validátor ZIP skinů).
+- Od fáze 7 celkem **46/46** v Rustu: navíc meter (inline), čísla řádků v odmítnutích (CSS i JSON, komentáře
+  přes víc řádků), pět příkladů jako komunitní skiny, `osp-skin` (3: id ze jména složky, dekódování URL,
+  most v `index.html` před `app.js` při zachování CSP).
+- `cd android-app && ./gradlew testDebugUnitTest` – od v0.3 **bez testů** (NO-SOURCE): validace ZIPu skinů se
+  přesunula do Rustu a testuje se v `player-core/tests/skin.rs`. Dřívější údaj 15/15 platil pro v0.2.
 - `./gradlew assembleDebug` – Rust (včetně SQLite) pro `arm64-v8a`, `armeabi-v7a`, `x86_64`.
 
 ### Fáze 1 na zařízení (běh 1, souhrn)
@@ -171,6 +202,28 @@ Ovládáno přes `adb` (klepání do UI), čísla z logcatu (`OSP-Library`, `OSP
 | Systémové Zpět | ✅ zavřelo panel; z detailu alba zpět na alba; aplikace zůstala otevřená |
 
 Časy otevření a hledání jsou nad hotovým indexem; doba prvního skenu je uvedena zvlášť.
+
+### Test fáze 7 – nástroje autora (počítač: Windows 11; zařízení SM-S938B, API 37, debug build, 08:07–08:19)
+
+| Krok | Výsledek |
+|---|---|
+| `osp-skin new "Můj Retro"`, `new … --id deck` | ✅ složka se vzorem, id `muj-retro` z názvu; vyhrazené id odmítnuto před zápisem |
+| `pack` (výchozí jméno `id-verze.zip`) a `validate` výsledného ZIPu | ✅ |
+| `preview` v prohlížeči: stejné UI, ukázková data, pauza a knihovna v rámci telefonu | ✅ |
+| `preview`: do CSS `url(https://…)` | ✅ červený rámeček „style.css, řádek 22 … [css-external]“, náhled dál ukazuje předchozí verzi |
+| `preview`: ve složce zapomenutý soubor `style.ok` | ✅ odmítnuto `forbidden-type` se jménem souboru |
+| `preview`: oprava + přesun `transport` pod časovou osu + jiná barva | ✅ rámeček zmizel, náhled se sám obnovil |
+| pět příkladů v náhledu | ✅ po opravách (velká pauza: řádky mřížky, popisky; obal: iniciála přes obal) |
+| `device --once` na telefonu se zhasnutým displejem | ✅ skin ověřen a rozbalen (log `OSP-DevSkin`) |
+| `device` živě: autorův skin (ovládání dole, modrý akcent) | ✅ zobrazen, toast „Náhled skinu: …“ |
+| uložení CSS s `url(chybi.png)` | ✅ v telefonu hláška „Chyba ve skinu – style.css, řádek 22: odkazovaný soubor „chybi.png“ v balíčku chybí“, vzhled zůstal |
+| oprava (žlutý akcent) | ✅ telefon se sám obnovil |
+| `pack` → ZIP do Download → **vlastník** ho nainstaloval ☰ → Importovat skin | ✅ `files/skins/retro`, aktivní `retro`, ovládání dole, žlutý akcent |
+| vlastník: klepnutí na ZIP v aplikaci Soubory (My Files) | ❌ nešlo otevřít – soubor nahraný přes `adb push` nebyl v MediaStore; po ručním skenu je zaindexovaný, znovu nezkoušeno |
+
+Nalezené a opravené chyby: (1) `adb exec-in` s víc argumenty – vzdálený shell skript rozdělil, soubory
+zůstaly jako `.part` a s právy `rw-rw-rw-`; teď jeden příkaz, `umask 077` (`rw-------`). (2) adb po konci
+vstupu zavře spojení dřív, než doběhne `mv` – přejmenování je samostatný příkaz po kontrole velikosti.
 
 ### Test fáze 6 na zařízení (SM-S938B, API 37, 07:50–07:54)
 Testovací skladba `build/meter-test` (FLAC 44,1 kHz stereo, 15 s): 0–3 s hlasitý tón 440 Hz (0,8), 3–6 s ticho,
@@ -282,6 +335,15 @@ Kromě toho na počítači (náhled se zkušebními daty) opraveny 4 chyby rozlo
 
 ## Co NEBYLO ověřeno
 
+Fáze 7:
+- „Nový autor bez pomoci vývojáře“: úpravy CSS a příkazy dělal Claude podle návodu, vlastník jen instaloval;
+  skutečný nový autor (a instalace `osp-skin` u někoho bez Rustu) nevyzkoušeny. Hotový `osp-skin.exe` se
+  nikam nepublikuje – předat ho může jen vlastník.
+- Otevření ZIPu klepnutím v Souborech (viz test výše) – po přidání do MediaStore znovu nezkoušeno.
+- `osp-skin device` na macOS/Linuxu a s více připojenými zařízeními (`--serial`) – jen Windows, jeden telefon.
+- Náhled v prohlížeči jen v Chromiu (panel aplikace); Firefox/Safari ne.
+
+
 Fáze 6:
 - Měřič na skutečné hudbě (jen syntetické úseky) – proto `--beat` nebyl zaveden.
 - Stav `data-size="mini"` v rozdělené obrazovce (nastavuje se z výšky okna; vizuálně nekontrolováno).
@@ -344,9 +406,10 @@ Podrobnosti v [BUILD.md](BUILD.md). Měření: `adb logcat -s OSP-Perf OSP-Libra
 
 ## První úkol na příště
 
-1. Náhledy `preview.png` pro Raster, Sleeve a Deck z testovací knihovny.
-2. **Fáze 7 · v0.7 – Nástroje pro autory skinů** (šablona, validace, balení, live preview na počítači,
-   pak na připojeném Androidu jen v debug buildu).
+1. Zopakovat klepnutí na ZIP v aplikaci Soubory (soubor stažený/zkopírovaný běžně, ne přes adb).
+2. Náhledy `preview.png` pro Raster, Sleeve a Deck z testovací knihovny.
+3. **Fáze 8 · v0.8 – iOS se stejnými skiny** – jen pokud ji vlastník chce (vyžaduje Mac a Xcode).
 
-Poznámka: vlastník má v nastavení zvuku zapnutý crossfade 3 s a ReplayGain z testů fáze 4 (může vypnout
-v ☰ → Zvuk a přehrávání). Fronta je po testu fáze 6 jen testovací skladba „Měřič – úseky“.
+Poznámka: v telefonu je aktivní testovací skin „Test autora“ (`retro`) a starší „Ovládání dole“ – obojí lze
+smazat v ☰ → Skiny…, výchozí vrátí ☰ → Obnovit výchozí skin. Crossfade 3 s a ReplayGain z testů fáze 4
+zůstávají zapnuté. Fronta je jen testovací skladba „Měřič – úseky“.

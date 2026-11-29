@@ -1,0 +1,55 @@
+/* Příklad 2 – velká pauza.
+   Tlačítko přehrát/pauza zabere velkou část obrazovky; ostatní tlačítka jsou malá pod ním.
+   Ukazuje: grid-template-areas, mřížku uvnitř .transport, barvu podle data-state. */
+
+html, body { background: #101418; }
+body { color: #e8eef2; }
+
+.player {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas:
+    "display"
+    "transport"
+    "timeline"
+    "views"
+    "main";
+  grid-template-rows: auto minmax(0, 1fr) auto auto minmax(0, 1fr);
+  gap: 10px;
+  height: 100%;
+}
+.artwork, .modes { display: none; }
+.display { grid-area: display; text-align: center; }
+.display-title { font-size: 20px; font-weight: bold; }
+.display-time { font-variant-numeric: tabular-nums; opacity: .7; }
+.timeline { grid-area: timeline; }
+.views { grid-area: views; }
+.queue, .library, .lyrics { grid-area: main; }
+
+/* Transport: velké tlačítko přes celou šířku, ostatní tři v řadě pod ním. */
+.transport {
+  grid-area: transport;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto;
+  gap: 8px;
+}
+.btn { background: #1f2830; border: 0; border-radius: 12px; min-height: 44px; }
+/* Popisky jen pro čtečku obrazovky (display: none by přebil stav přehrávání). */
+.btn .label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+/* V HTML je pořadí: předchozí, přehrát/pauza, další, složka – řádky proto určíme výslovně. */
+.btn-prev, .btn-next, .btn-folder { grid-row: 2; }
+.btn-play-pause {
+  grid-row: 1;
+  grid-column: 1 / -1;
+  border-radius: 28px;
+  background: #3ddc97;
+  color: #0b1a12;
+  font-size: min(24vw, 16vh);            /* ikona roste s obrazovkou */
+  line-height: 1;
+}
+.player[data-state="playing"] .btn-play-pause { background: #f5c542; }
+.btn-play-pause:active { transform: scale(.98); }
+/* Malé okno (rozdělená obrazovka, na šířku): menší ikona. */
+.player[data-size="mini"] .btn-play-pause { font-size: 40px; }
+.player[data-size="mini"] .views { display: none; }

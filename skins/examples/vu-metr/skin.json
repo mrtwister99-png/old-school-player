@@ -1,0 +1,8 @@
+{
+  "format": 1,
+  "id": "priklad-vu-metr",
+  "name": "Příklad: VU metr",
+  "author": "Old School Player",
+  "version": "1.0.0",
+  "description": "Čtyři svislé sloupce podle --level, --bass, --mid a --treble."
+}

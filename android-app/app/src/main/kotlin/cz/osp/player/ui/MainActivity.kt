@@ -175,6 +175,20 @@ class MainActivity : ComponentActivity() {
         installBackHandler()
         handleSkinIntent(intent)
         maybeAskNotificationPermission()
+        if (app.isDebuggable) app.devSkinListener = ::onDevSkin
+    }
+
+    /** Výsledek `osp-skin device` (jen debug build). Při chybě zůstává poslední funkční vzhled. */
+    private fun onDevSkin(r: Result<SkinEntry>) {
+        r.onSuccess {
+            applySkin(it)
+            Toast.makeText(this, "Náhled skinu: ${it.name} ${it.version}", Toast.LENGTH_SHORT).show()
+        }
+        r.onFailure {
+            val text = "Chyba ve skinu – ${it.message}"
+            if (pageReady) send(JSONObject().put("type", "message").put("text", text))
+            Toast.makeText(this, text, Toast.LENGTH_LONG).show()
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -213,6 +227,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        app.devSkinListener = null
         engine.removeListener(engineListener)
         library.removeScanListener(scanListener)
         library.removeChangeListener(libraryChanged)
@@ -304,12 +319,17 @@ class MainActivity : ComponentActivity() {
     private fun createWebView() {
         pageReady = false
         sentQueueVersion = -1
-        val loader = WebViewAssetLoader.Builder()
+        val loaderBuilder = WebViewAssetLoader.Builder()
             .setDomain(HOST)
             .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this))
             .addPathHandler("/userskins/", WebViewAssetLoader.InternalStoragePathHandler(this, skins.userSkinsDir))
             .addPathHandler("/covers/", WebViewAssetLoader.InternalStoragePathHandler(this, library.coversDir))
-            .build()
+        // Vývojový náhled skinu jen v debug buildu (release cestu /devskin/ vůbec neobsluhuje).
+        if (app.isDebuggable) {
+            skins.devDir.mkdirs()
+            loaderBuilder.addPathHandler("/devskin/", WebViewAssetLoader.InternalStoragePathHandler(this, skins.devDir))
+        }
+        val loader = loaderBuilder.build()
         val wv = WebView(this)
         wv.settings.apply {
             javaScriptEnabled = true // jen pro vlastní ui/app.js; skiny JS obsahovat nesmí
@@ -375,7 +395,7 @@ class MainActivity : ComponentActivity() {
             "ready" -> {
                 pageReady = true
                 sentQueueVersion = -1
-                sendSkin(skins.active())
+                sendSkin(app.devSkin ?: skins.active())
                 pushState()
                 sendScan(library.progress)
                 sendDisplay()
@@ -427,6 +447,8 @@ class MainActivity : ComponentActivity() {
             "audio-set" -> msg.optJSONObject("settings")?.let { engine.updateSettings(AudioSettings.fromJson(it)); sendAudioSettings(open = false) }
             "pick-folder" -> pickFolder.launch(null)
             "skin-applied" -> {
+                // Jakýkoli normální skin ukončí vývojový náhled.
+                if (!msg.optString("id").startsWith(cz.osp.player.skins.SkinManager.DEV_PREFIX)) app.devSkin = null
                 skins.confirmApplied(msg.optString("id"))
                 sendSkins(open = false)
                 cz.osp.player.widget.WidgetUpdater.update(this) // barvy widgetu podle skinu
@@ -487,6 +509,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun resetSkin() {
+        app.devSkin = null
         skins.resetToDefault()
         // Nové WebView zaručí obnovu i po rozbitém CSS nebo zamrzlé stránce. Hudba hraje dál.
         destroyWebView()

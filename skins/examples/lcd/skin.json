@@ -1,0 +1,8 @@
+{
+  "format": 1,
+  "id": "priklad-lcd",
+  "name": "Příklad: LCD",
+  "author": "Old School Player",
+  "version": "1.0.0",
+  "description": "Jen displej jako jantarový LCD; zbytek zůstává ze základního vzhledu."
+}
