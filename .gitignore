@@ -1,0 +1,18 @@
+# Build
+/build/
+player-core/target/
+android-app/.gradle/
+android-app/build/
+android-app/app/build/
+android-app/.kotlin/
+android-app/local.properties
+android-app/.idea/
+*.iml
+.DS_Store
+Thumbs.db
+
+# Podpisové klíče a tajnosti nikdy do repa
+*.jks
+*.keystore
+keystore.properties
+.env

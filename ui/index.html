@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <!-- Jen lokální zdroje aplikace. Skiny nesmí spouštět skripty ani sahat na síť. -->
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Old School Player</title>
+  <link rel="stylesheet" href="base.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <main class="player" data-state="idle" data-empty="true">
+
+    <section class="artwork" aria-hidden="true">
+      <div class="artwork-card">
+        <span class="artwork-initial"></span>
+        <span class="artwork-title"></span>
+      </div>
+    </section>
+
+    <section class="display" aria-label="Displej">
+      <div class="display-status" aria-live="polite"></div>
+      <div class="display-title"><span class="display-title-text"></span></div>
+      <div class="display-meta">
+        <span class="display-position"></span>
+        <span class="display-format"></span>
+      </div>
+      <div class="display-time">
+        <span class="time-elapsed">0:00</span>
+        <span class="time-separator">/</span>
+        <span class="time-total">--:--</span>
+      </div>
+    </section>
+
+    <section class="timeline" aria-label="Průběh skladby">
+      <div class="timeline-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+        <div class="timeline-fill"></div>
+      </div>
+    </section>
+
+    <nav class="transport" aria-label="Ovládání přehrávání">
+      <button type="button" class="btn btn-prev" data-action="prev" aria-label="Předchozí skladba">
+        <span class="icon" aria-hidden="true">⏮</span><span class="label">Předchozí</span>
+      </button>
+      <button type="button" class="btn btn-play-pause" data-action="play-pause" aria-label="Přehrát">
+        <span class="icon icon-play" aria-hidden="true">▶</span>
+        <span class="icon icon-pause" aria-hidden="true">❚❚</span>
+        <span class="label label-play">Přehrát</span>
+        <span class="label label-pause">Pauza</span>
+      </button>
+      <button type="button" class="btn btn-next" data-action="next" aria-label="Další skladba">
+        <span class="icon" aria-hidden="true">⏭</span><span class="label">Další</span>
+      </button>
+      <button type="button" class="btn btn-folder" data-action="pick-folder" aria-label="Vybrat složku s hudbou">
+        <span class="icon" aria-hidden="true">⏏</span><span class="label">Složka</span>
+      </button>
+    </nav>
+
+    <section class="queue" aria-label="Fronta skladeb">
+      <div class="queue-header">
+        <span class="queue-heading">Fronta</span>
+        <span class="queue-count"></span>
+      </div>
+      <ol class="queue-list"></ol>
+      <div class="queue-empty">
+        <p>Zatím tu není žádná hudba.</p>
+        <button type="button" class="btn btn-folder-empty" data-action="pick-folder">Vybrat složku s MP3 / FLAC</button>
+      </div>
+    </section>
+
+    <div class="message" role="status" aria-live="polite" hidden></div>
+  </main>
+</body>
+</html>

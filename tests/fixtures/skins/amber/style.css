@@ -1,0 +1,22 @@
+/* Testovací uživatelský skin: jantarový displej a ovládání PŘESUNUTÉ NAHORU.
+ * Ověřuje, že import mění i rozložení, ne jen barvy. */
+html, body { background: #120c02; }
+body { font-family: monospace; color: #ffb000; }
+.player {
+  display: grid;
+  grid-template-areas: "transport" "display" "timeline" "queue";
+  grid-template-rows: auto auto auto 1fr;
+  gap: 10px; height: 100%; padding: 10px;
+}
+.artwork { display: none; }
+.transport { grid-area: transport; display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+.btn { min-height: 56px; background: #2a1a00; color: #ffb000; border: 1px solid #ffb000; border-radius: 0; }
+.btn .label { display: block; font-size: 10px; text-transform: uppercase; }
+.btn-play-pause { background: #ffb000; color: #120c02; }
+.display { grid-area: display; border: 1px solid #ffb000; padding: 8px; text-shadow: 0 0 6px #ffb000; }
+.display-title { font-size: 20px; }
+.timeline { grid-area: timeline; }
+.timeline-bar { background: #2a1a00; height: 8px; }
+.timeline-fill { background: #ffb000; }
+.queue { grid-area: queue; overflow-y: auto; min-height: 0; }
+.queue-item[aria-current="true"] .queue-button { background: #ffb000; color: #120c02; }

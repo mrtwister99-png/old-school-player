@@ -1,0 +1,71 @@
+/*
+ * Základ sdílený všemi skiny: reset, přístupnost a funkční výchozí rozložení.
+ * Skin se načítá až po tomto souboru a může přepsat cokoli, včetně rozložení.
+ *
+ * Proměnné, které nastavuje app.js (na .player):
+ *   --progress   0…1, průběh skladby (ze skutečné pozice AudioTracku)
+ *   --art-hue    0…359, odstín odvozený z názvu skladby (pro typografickou kartu)
+ * Atributy na .player:
+ *   data-state   idle | loading | playing | paused | ended | error
+ *   data-empty   "true" když fronta neobsahuje skladby
+ *   data-skin    id aktivního skinu (na <html>)
+ */
+*, *::before, *::after { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body {
+  font-family: system-ui, sans-serif;
+  background: #111;
+  color: #eee;
+  -webkit-text-size-adjust: 100%;
+  overscroll-behavior: none;
+}
+button { font: inherit; color: inherit; cursor: pointer; }
+[hidden] { display: none !important; }
+:focus-visible { outline: 3px solid #ffbf00; outline-offset: 2px; }
+
+.player {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 100%;
+  padding: 12px;
+}
+
+/* Přepínání ikon a popisků podle stavu. */
+.player .icon-pause, .player .label-pause { display: none; }
+.player[data-state="playing"] .icon-pause,
+.player[data-state="playing"] .label-pause,
+.player[data-state="loading"][data-want="true"] .icon-pause,
+.player[data-state="loading"][data-want="true"] .label-pause { display: inline; }
+.player[data-state="playing"] .icon-play,
+.player[data-state="playing"] .label-play,
+.player[data-state="loading"][data-want="true"] .icon-play,
+.player[data-state="loading"][data-want="true"] .label-play { display: none; }
+
+.timeline-bar { height: 6px; background: #333; overflow: hidden; }
+.timeline-fill {
+  height: 100%;
+  background: currentColor;
+  transform-origin: left center;
+  transform: scaleX(var(--progress, 0));
+}
+
+.queue-list { list-style: none; margin: 0; padding: 0; }
+.queue-button {
+  display: flex; gap: 8px; width: 100%;
+  background: none; border: 0; padding: 6px 0; text-align: left;
+}
+.queue-item[aria-current="true"] .queue-button { font-weight: bold; }
+.queue-empty { display: none; }
+.player[data-empty="true"] .queue-empty { display: block; }
+
+.message {
+  position: fixed; left: 12px; right: 12px; bottom: 12px;
+  padding: 10px 14px; background: #000c; color: #fff; border-radius: 6px;
+}
+
+.artwork-card { aspect-ratio: 1; display: grid; place-items: center; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
