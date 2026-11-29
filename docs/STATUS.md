@@ -171,6 +171,8 @@ Ovládáno přes `adb` (klepání do UI), čísla z logcatu (`OSP-Library`, `OSP
 | Panel Knihovna a úložiště | ✅ složky, počty, cache 0,1 MB / 40 souborů, limit | screenshot |
 | Obnovení fronty po instalaci (vlastníkův mix) | ✅ obnoveno na 2:55 | log |
 | **Widgety** malý + velký na ploše (přidal vlastník) | ✅ oba umístěné (`dumpsys appwidget`), 6× přehrát/pauza z widgetu; pozice mixu 3:08 → 3:14 a pauza – tatáž relace, bez nového otevření souboru | log `OSP-Widget`, relace |
+| Widget další/předchozí | ✅ funguje (ověřil vlastník) | ruční test vlastníka |
+| Barvy widgetu po přepnutí skinu | ✅ mění se podle `skin.json` → `widget` (ověřil vlastník) | ruční test vlastníka |
 
 ### Test fáze 3 na zařízení (SM-S938B, API 37, 2026-11-29 07:02–07:06)
 Instalace spouštěná záměrem VIEW na ZIP v `Download/OSP-skins` (stejná cesta jako klepnutí v Souborech),
@@ -234,8 +236,6 @@ Kromě toho na počítači (náhled se zkušebními daty) opraveny 4 chyby rozlo
 ## Co NEBYLO ověřeno
 
 Fáze 5:
-- Tlačítka další/předchozí na widgetu (fronta měla jedinou skladbu) a změna barev widgetu po přepnutí
-  skinu (vlastník skin nepřepnul) – stejné metody enginu jako jinde, barvy jen z `skin.json` → `widget`.
 - Minutový časovač a „konec skladby“ na zařízení (ověřen „konec alba“, stejná cesta kódu).
 - Limit a vymazání cache obalů na zařízení (implementováno, nespuštěno).
 - Bluetooth vs. kabel zvlášť (vlastník testoval odpojení sluchátek obecně).
@@ -291,9 +291,8 @@ Podrobnosti v [BUILD.md](BUILD.md). Měření: `adb logcat -s OSP-Perf OSP-Libra
 
 ## První úkol na příště
 
-1. Na widgetu vyzkoušet další/předchozí s víceskladbovou frontou a barvy po přepnutí skinu.
-2. Náhledy `preview.png` pro Raster, Sleeve a Deck z testovací knihovny.
-3. Pak **fáze 6 · v0.6 – Skiny reagující na hudbu** (`--level` z PCM, VU metr).
+1. Náhledy `preview.png` pro Raster, Sleeve a Deck z testovací knihovny.
+2. Pak **fáze 6 · v0.6 – Skiny reagující na hudbu** (`--level` z PCM, VU metr).
 
 Poznámka: vlastník má v nastavení zvuku zapnutý crossfade 3 s a ReplayGain z testů fáze 4 (může vypnout
 v ☰ → Zvuk a přehrávání).
