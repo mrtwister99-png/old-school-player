@@ -1,7 +1,7 @@
 # Stav projektu
 
-_Poslední aktualizace: 2026-11-29 (běh 1)._
-Aktuální fáze: **Fáze 1 · v0.1** – implementace hotová, ruční test na zařízení **částečně** proveden (viz níže).
+_Poslední aktualizace: 2026-11-29 (běh 1, doplněno o ruční test na zařízení)._
+**Fáze 1 · v0.1 je dokončená** – test dokončení proveden na zařízení (viz níže). Další je fáze 2 (zatím nezahájena).
 
 ## Co je implementováno
 
@@ -61,28 +61,32 @@ Klíčová místa v kódu:
 - Import chybných ZIPů na zařízení odmítnut se správnými hláškami: `.js` soubor, `https:` v CSS, ne-ZIP.
 - `amber.zip` nainstalován (`files/skins/amber`); uložený aktivní skin `raster`. Jeden proces, žádný pád.
 
+**Test dokončení fáze 1 na zařízení (2026-11-29 04:24–04:30, Samsung SM-S938B, API 37).**
+Řízeno přes `adb` (klepání do UI, systémová mediální tlačítka); měřeno z `dumpsys media.audio_flinger`
+(počítadlo odehraných snímků a underrunů stopy aplikace), `dumpsys media_session`, logcatu a UI dumpu:
+
+| Krok | Výsledek |
+|---|---|
+| MP3 a FLAC s odlišnými parametry | ✅ 44,1 kHz/2 ch, 48 kHz/1 ch 24 bit, 22,05 kHz/1 ch, 96 kHz/2 ch – parametry stopy v AudioFlingeru odpovídají souboru |
+| Přepnutí Raster → Sleeve → Amber (ZIP) → Raster během hraní | ✅ stále tatáž stopa, **0 underrunů**, počet snímků plynule rostl; volba uložena |
+| Přirozený konec skladby | ✅ 02 odehrála přesně 960 000 snímků, 03 přesně 132 300 = celý soubor; pak auto-přechod |
+| Ruční přepnutí skladby | ✅ stará stopa ukončena s `flushed=24000` (čekající audio zahozeno) |
+| Zhasnutý displej | ✅ hraje dál (+~153 000 snímků za ~3 s u 48 kHz), 0 underrunů |
+| Pauza systémovým ovládáním (media button přes `cmd media_session dispatch pause`) | ✅ session PAUSED, stopa neaktivní |
+| Návrat do aplikace | ✅ UI: PAUZA, 02, 0:04/0:20; Přehrát → tatáž stopa, žádné nové otevření souboru, 0:04 → 0:07 |
+| Rotace na šířku a zpět během hraní | ✅ hraje tatáž stopa, 0 underrunů, jeden proces, jedno vlákno `osp-playback`, nová stránka si načetla stav |
+| Chybné ZIPy (`.js`, `https:` v CSS, ne-ZIP) | ✅ odmítnuty s vysvětlením, vzhled zachován (test vlastníka) |
+| Prázdná složka | ✅ hláška „Ve složce nejsou žádné soubory MP3 ani FLAC.“, nic nehraje, bez pádu |
+
+Nalezeno a opraveno: ve skinu Raster byla výzva prázdné fronty odsunutá na spodek obrazovky
+(prázdný seznam zabíral výšku) → `ui/base.css` skrývá prázdný seznam; ověřeno screenshotem na telefonu.
+
 ## Co NEBYLO ověřeno
 
-- Přepnutí skinu během hraní **bez výpadku zvuku** – vlastník neohlásil problém, ale underruny
-  (`dumpsys media.audio_flinger`) nebyly měřeny.
-- Pauza ze zamčené obrazovky / notifikace a návrat do aplikace, rotace během hraní (v logu není doklad).
-- Prázdná složka na zařízení (v logu není doklad).
-- Zda pauza v posledních ~0,25 s skladby funguje okamžitě (známé omezení).
-
-## Ruční test na zařízení (provést a výsledky zapsat sem)
-
-1. Odemknout telefon, spustit **Old School Player**, povolit notifikace.
-2. ☰ Nabídka → Vybrat složku → `Music/OSP-test` → Použít. Očekávané: 4 skladby, nic nehraje samo.
-3. Klepnout na „02 Ton E4“ → hraje tón, displej „FLAC · 48 kHz · mono“, čas běží.
-4. Během hraní ☰ → Skin: Sleeve, pak ☰ → Importovat skin → `Download/OSP-skins/amber.zip`.
-   Očekávané: zvuk bez přerušení, čas plynule pokračuje, pauza pozastaví tutéž skladbu.
-   Objektivní kontrola výpadku: `adb shell dumpsys media.audio_flinger` před a po přepnutí – počet underrunů aktivní stopy se nesmí zvýšit.
-5. Nechat dohrát skladbu 03 (6 s) → přechod na 04 bez useknutého konce.
-6. Zamknout telefon, pozastavit z notifikace/zamčené obrazovky, odemknout, vrátit se → UI ukazuje pauzu u téže skladby, pozice sedí.
-7. Otočit telefon / zavřít a znovu otevřít Activity během hraní → hraje dál, žádná druhá smyčka (v logcatu jen jedno `open …` na skladbu).
-8. Import `broken-js.zip`, `broken-external.zip`, `not-a-zip.zip` → srozumitelná chybová hláška, původní vzhled zůstane.
-9. Vybrat `Music/OSP-empty` → hláška „Ve složce nejsou žádné soubory MP3 ani FLAC.“
-10. ☰ → Obnovit výchozí skin → Raster, hudba hraje dál.
+- Pauza přímo z ovládání na zamčené obrazovce/notifikaci prstem – testováno systémovým media button
+  příkazem, který jde stejnou cestou přes MediaSession, ale ne klepnutím na lock screen.
+- Fyzická sluchátka a Bluetooth (fáze 5).
+- Poslech uchem při přepnutí skinu – výpadek posuzován objektivně počítadlem underrunů, ne sluchem.
 
 ## Jak spustit
 
@@ -98,9 +102,12 @@ Podrobnosti v [BUILD.md](BUILD.md).
 - MP3 bez Xing/Info hlavičky nemá známou délku (zobrazí `--:--`).
 - Přechod mezi skladbami není gapless. Bez obalů alb (jen typografická karta).
 - Při pauze v posledních ~0,25 s skladby (po `AudioTrack.stop()`) může zbytek dohrát.
+- MediaSession hlásí pozici z okamžiku poslední změny stavu (v `dumpsys media_session` bývá `position=0`);
+  systémová pozice/posuvník se vyřeší se seekem ve fázích 4–5.
 - `applicationId` `cz.osp.player` je pracovní – potvrdit před vydáním. Licence projektu nezvolena.
 
 ## První úkol na příště
 
-Dokončit zbývající body ručního testu: kroky 4 (s měřením underrunů), 6, 7 a 9 ze seznamu výše.
-Po jejich úspěchu označit fázi 1 za dokončenou a začít fázi 2.
+Fáze 2 · v0.2: začít rekurzivním skenem povolených složek mimo UI (zrušitelný, opakovatelný) a ověřit
+`lofty` + `rusqlite` v oficiální dokumentaci před jejich zavedením. Na telefonu je teď vybraná prázdná
+testovací složka – pro další testy vybrat znovu `Music/OSP-test`.

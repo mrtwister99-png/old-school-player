@@ -58,6 +58,8 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .queue-item[aria-current="true"] .queue-button { font-weight: bold; }
 .queue-empty { display: none; }
 .player[data-empty="true"] .queue-empty { display: block; }
+/* Prázdný seznam nesmí zabírat místo (jinak ve skinech s flex frontou odsune výzvu na spodek). */
+.player[data-empty="true"] .queue-list { display: none; }
 
 .message {
   position: fixed; left: 12px; right: 12px; bottom: 12px;
