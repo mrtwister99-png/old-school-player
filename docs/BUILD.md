@@ -43,7 +43,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 ## Testy
 
 ```sh
-cd player-core && cargo test                     # dekodér MP3/FLAC nad tests/fixtures
+cd player-core && cargo test                     # dekodér MP3/FLAC a knihovna (SQLite, tagy) nad tests/fixtures
 cd android-app && ./gradlew testDebugUnitTest    # validátor ZIP skinů (JVM)
 ```
 
@@ -52,5 +52,9 @@ cd android-app && ./gradlew testDebugUnitTest    # validátor ZIP skinů (JVM)
 - `tools/make-test-audio.sh` – znovu vygeneruje `tests/fixtures`.
 - `tools/make-test-audio.sh device build/device-music` – delší skladby s různými parametry pro ruční test.
 - `tools/pack-skin.sh <složka> [výstup.zip]` – zabalí skin do instalovatelného ZIPu.
+- `python tools/make-test-library.py [výstup] [alb] [skladeb_na_album]` – reprodukovatelná testovací
+  knihovna (výchozí 30 × 10 skladeb s tagy, obaly, vnořenými složkami a poškozenými soubory).
+
+Měření na zařízení: `adb logcat -s OSP-Perf OSP-Library` (první použitelný seznam, hledání, sken, dotazy).
 
 Pozn. pro Git Bash na Windows: u `adb push/shell` s cestami `/sdcard/...` nastav `MSYS_NO_PATHCONV=1`.

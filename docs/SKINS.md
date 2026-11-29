@@ -25,6 +25,16 @@ Skin je složka (nebo ZIP) se souborem `skin.json` a `style.css`. Načte se až 
 | `.transport` › `.btn.btn-prev`, `.btn.btn-play-pause`, `.btn.btn-next`, `.btn.btn-folder` | ovládání; uvnitř `.icon` a `.label` (u play/pause `.icon-play`, `.icon-pause`, `.label-play`, `.label-pause`) |
 | `.queue` › `.queue-header` (`.queue-heading`, `.queue-count`), `.queue-list` › `.queue-item[aria-current="true"]` › `.queue-button` › `.queue-number`, `.queue-title`; `.queue-empty` | fronta |
 | `.message` | krátké hlášení |
+| `.artwork-image` | obal alba (je-li); bez obalu skrytý, `.player[data-cover]` = `true`/`false` |
+| `.display-artist` | interpret — album |
+| `.views` › `.view-button[data-view="player"\|"library"][aria-pressed]` | přepínač pohledů (v0.2) |
+| `.library` › `.library-tabs` (`.library-tab[data-tab][aria-selected]`), `.library-toolbar` (`.library-search`, `.library-sort`), `.library-header` (`.library-back`, `.library-heading`, `.library-actions`), `.library-list`, `.library-empty`, `.scan-status` (`.scan-text`, `.scan-buttons`) | knihovna (v0.2) |
+| `.lib-row` (`.lib-track`, `.lib-album`, `.lib-artist`, `.lib-folder`, `.lib-root`, `.lib-playlist`, `.lib-new`; `[data-unavailable]`) › `.lib-main` › `.lib-thumb` / `.lib-thumb-card` / `.lib-number`, `.lib-text` (`.lib-title`, `.lib-sub`), `.lib-meta`; dále `.lib-more`, `.lib-move` (`.lib-up`, `.lib-down`), `.lib-remove` | řádky knihovny |
+| `.sheet` › `.sheet-panel` › `.sheet-title`, `.sheet-body` (`.sheet-option`, `.sheet-form`, `.sheet-input`, `.sheet-ok`, `.sheet-danger`), `.sheet-close` | panel akcí |
+
+Další atributy `.player` od v0.2: `data-view` (`player` / `library`), `data-tab`, `data-scanning`, `data-sheet`.
+Fronta (`.queue`) a knihovna (`.library`) se ve vestavěných skinech dělí o tutéž oblast Gridu – vidět je vždy
+jen jedna podle `data-view`.
 | `html[data-skin]` | id aktivního skinu |
 
 ## Proměnné

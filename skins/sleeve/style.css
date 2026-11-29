@@ -1,4 +1,4 @@
-/* Sleeve – dominantní čtvercový obal (zatím typografická karta), obří pauza,
+/* Sleeve – dominantní čtvercový obal (nebo typografická karta), obří pauza,
  * vzdušné světlé rozložení, seznam skladeb až níž. */
 
 html, body { background: #f3eee4; }
@@ -12,7 +12,8 @@ body { font-family: Georgia, "Noto Serif", serif; color: #1d1b18; }
     "display"
     "timeline"
     "transport"
-    "queue";
+    "views"
+    "main";
   gap: 22px;
   padding: 28px 24px 40px;
   max-width: 560px;
@@ -92,7 +93,7 @@ body { font-family: Georgia, "Noto Serif", serif; color: #1d1b18; }
 .btn-folder .icon { font-size: 18px; }
 
 /* --- fronta níž --------------------------------------------------------- */
-.queue { grid-area: queue; margin-top: 18px; }
+.queue { grid-area: main; margin-top: 6px; }
 .queue-header {
   display: flex; justify-content: space-between;
   font-family: system-ui, sans-serif; font-size: 12px; letter-spacing: .14em; text-transform: uppercase;
@@ -113,4 +114,99 @@ body { font-family: Georgia, "Noto Serif", serif; color: #1d1b18; }
   background: #1d1b18; color: #f3eee4; font-family: system-ui, sans-serif; font-size: 15px;
 }
 
-.message { background: #1d1b18; color: #f3eee4; border-radius: 999px; text-align: center; font-family: system-ui, sans-serif; }
+.message { background: #1d1b18; color: #f3eee4; border-radius: 999px; text-align: center; font-family: system-ui, sans-serif; z-index: 20; }
+
+/* --- v0.2: přepínač pohledů ------------------------------------------- */
+.views {
+  grid-area: views; justify-self: center; gap: 0; padding: 3px;
+  background: #e7dfd1; border-radius: 999px; font-family: system-ui, sans-serif;
+}
+.view-button { border: 0; border-radius: 999px; padding: 8px 22px; font-size: 14px; color: #6f675c; }
+.view-button[aria-pressed="true"] { background: #1d1b18; color: #f3eee4; font-weight: normal; }
+.display-artist { order: 2; font-style: italic; color: #6f675c; font-size: 16px; }
+.artwork-image { border-radius: 6px; }
+.player[data-cover="true"] .artwork-initial,
+.player[data-cover="true"] .artwork-title { visibility: hidden; }
+
+/* --- knihovna: celá obrazovka, přehrávač jako lišta dole ---------------- */
+.player[data-view="library"] {
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    "views views"
+    "main main"
+    "display transport";
+  grid-template-rows: auto 1fr auto;
+  height: 100%; max-width: none; padding: 14px 16px 10px; gap: 12px;
+}
+.player[data-view="library"] .timeline { display: none; }
+.player[data-view="library"] .display {
+  text-align: left; gap: 0; align-self: center; border-top: 1px solid #ddd4c4; padding-top: 8px;
+}
+.player[data-view="library"] .display-title { font-size: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.player[data-view="library"] .display-artist { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.player[data-view="library"] .display-status,
+.player[data-view="library"] .display-meta { display: none; }
+.player[data-view="library"] .transport { gap: 4px; border-top: 1px solid #ddd4c4; padding-top: 8px; }
+.player[data-view="library"] .btn { width: 44px; height: 44px; }
+.player[data-view="library"] .btn .icon { font-size: 18px; }
+.player[data-view="library"] .btn-play-pause { width: 52px; height: 52px; box-shadow: none; }
+.player[data-view="library"] .btn-play-pause .icon { font-size: 20px; }
+.player[data-view="library"] .btn-folder { display: none; }
+.player[data-view="library"] .btn-small,
+.player[data-view="library"] .sheet-panel .btn { width: auto; height: auto; }
+.player[data-view="library"] .library-back { width: 40px; height: 40px; }
+
+.library { grid-area: main; gap: 12px; font-family: system-ui, sans-serif; }
+.library-tabs { gap: 6px; }
+.library-tab { flex: 0 0 auto; border: 0; border-radius: 999px; padding: 7px 10px; color: #6f675c; font-size: 13px; }
+.library-tab[aria-selected="true"] { background: #1d1b18; color: #f3eee4; font-weight: normal; }
+.library-search, .library-sort, .sheet-input {
+  border: 1px solid #ddd4c4; border-radius: 12px; background: #fbf8f2; color: #1d1b18; padding: 10px 14px; font-size: 15px;
+}
+.library-header { font-family: Georgia, "Noto Serif", serif; }
+.library-heading { font-size: 22px; font-weight: normal; }
+.library-back { width: 40px; height: 40px; font-size: 26px; }
+.btn-small {
+  width: auto; height: auto; border-radius: 999px; padding: 7px 14px;
+  background: #e7dfd1; color: #1d1b18; font-size: 13px; font-family: system-ui, sans-serif;
+}
+.lib-main { padding: 10px 0; gap: 14px; }
+.lib-row + .lib-row { border-top: 1px solid #e7dfd1; }
+.lib-title { font-family: Georgia, "Noto Serif", serif; font-size: 17px; }
+.lib-sub, .lib-meta { color: #8a8174; opacity: 1; font-size: 13px; }
+.lib-number { color: #a39a8c; font-size: 13px; min-width: 2ch; }
+.lib-thumb { width: 52px; height: 52px; border-radius: 6px; }
+.lib-thumb-card {
+  background: linear-gradient(135deg, hsl(var(--art-hue, 30) 45% 38%), hsl(calc(var(--art-hue, 30) + 40) 40% 22%));
+  font-family: Georgia, serif; font-size: 22px;
+}
+.lib-more, .lib-move, .lib-remove { color: #8a8174; font-size: 18px; }
+.library-empty { color: #6f675c; text-align: center; margin: 30px 0; font-size: 15px; }
+.scan-status { color: #8a8174; font-size: 13px; }
+
+/* Alba jako dlaždice s obaly. */
+.library-list:has(> .lib-album) {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 18px 14px; align-content: start;
+}
+.lib-album + .lib-album { border-top: 0; }
+.lib-album .lib-main { flex-direction: column; align-items: stretch; gap: 6px; padding: 0; }
+.lib-album .lib-thumb { width: 100%; height: auto; aspect-ratio: 1; border-radius: 6px; box-shadow: 0 10px 20px -12px #0008; font-size: 48px; }
+.lib-album .lib-title { font-size: 15px; }
+.lib-album .lib-meta { display: none; }
+
+.sheet { background: #1d1b1866; }
+.sheet-panel { background: #f3eee4; color: #1d1b18; border-radius: 18px 18px 0 0; padding: 20px; font-family: system-ui, sans-serif; }
+.sheet-title { font-family: Georgia, serif; font-weight: normal; font-size: 20px; }
+.sheet-option, .sheet-ok, .sheet-close {
+  width: auto; height: auto; border-radius: 12px; padding: 12px 14px;
+  background: #e7dfd1; color: #1d1b18; place-items: start; font-size: 15px;
+}
+.sheet-ok { background: #1d1b18; color: #f3eee4; }
+.sheet-danger { background: #8a2a1a; color: #fff; }
+
+/* Položky playlistu: místo pro název má přednost před obalem a délkou. */
+.lib-row:has(.lib-move) .lib-thumb,
+.lib-row:has(.lib-move) .lib-meta { display: none; }
+.lib-row:has(.lib-move) .lib-more,
+.lib-row:has(.lib-move) .lib-move,
+.lib-row:has(.lib-move) .lib-remove { min-width: 34px; }

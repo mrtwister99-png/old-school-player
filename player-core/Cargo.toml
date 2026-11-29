@@ -11,6 +11,11 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 symphonia = { version = "0.6.1", default-features = false, features = ["mp3", "flac"] }
+lofty = "0.25.5"
+rusqlite = { version = "0.43.0", features = ["bundled"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+unicode-normalization = "0.1.26"
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.21.1"

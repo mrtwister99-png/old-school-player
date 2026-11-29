@@ -1,113 +1,128 @@
 # Stav projektu
 
-_Poslední aktualizace: 2026-11-29 (běh 1, doplněno o ruční test na zařízení)._
-**Fáze 1 · v0.1 je dokončená** – test dokončení proveden na zařízení (viz níže). Další je fáze 2 (zatím nezahájena).
+_Poslední aktualizace: 2026-11-29 (běh 2)._
+
+- **Fáze 1 · v0.1 – dokončena** (test na zařízení proveden v běhu 1).
+- **Fáze 2 · v0.2 – dokončena**: knihovna, obaly a playlisty; test dokončení proveden na zařízení (viz níže).
+- Fáze 3 zatím nezahájena.
 
 ## Co je implementováno
 
-| Krok fáze 1 | Stav |
-|---|---|
-| 1. Kostra: Rust knihovna, Android app, JNI, WebView, Gradle wrapper, ABI | hotovo |
-| 2. Výběr složky (SAF, trvalé oprávnění, MP3+FLAC, řazení podle názvu, jen `content://`) | hotovo |
-| 3. Dekódování MP3/FLAC v Rustu (Symphonia 0.6.1), vlastnictví fd, PCM/konec/chyba | hotovo |
-| 4. `AudioTrack` na vlastním vlákně, fronta, play/pause/prev/next, auto-přechod, průběh | hotovo |
-| 5. `MediaSessionService` + adaptér `SimpleBasePlayer`, audio focus | hotovo |
-| 6. Společný HTML dokument UI | hotovo |
-| 7. Skiny Raster a Sleeve | hotovo |
-| 8. Přepnutí skinu za běhu (bez reloadu, rollback při chybě, uložení volby) | hotovo |
-| 9. Import lokálního ZIPu s bezpečnostními limity | hotovo |
+### Fáze 1 (v0.1)
+Rust dekodér MP3/FLAC (Symphonia) přes JNI, `PlayerEngine` s `AudioTrack` na vlastním vlákně, Media3
+`MediaSessionService` s adaptérem `SimpleBasePlayer`, audio focus, WebView UI (bez oprávnění INTERNET),
+skiny Raster a Sleeve, přepnutí skinu za běhu s rollbackem, bezpečný import ZIP skinu, nativní záchrana.
 
-Klíčová místa v kódu:
-- `player-core/src/decoder.rs` – dekodér; `player-core/src/jni_api.rs` – JNI a **vlastnictví deskriptoru**
-  (Kotlin `detachFd()` → Rust `File::from_raw_fd`; zavře se přesně jednou: při chybě v `nativeOpen`, jinak v `nativeClose`).
-- `android-app/.../playback/PlayerEngine.kt` – jediný vlastník stavu přehrávání, vlákno `osp-playback`
-  (ruční přepnutí = `pause()+flush()`, přirozený konec = `stop()` a čekání na hlavu přehrávání).
-- `.../playback/EnginePlayer.kt` – Media3 adaptér bez vlastního dekodéru; `PlaybackService.kt` – session.
-- `.../ui/MainActivity.kt` – WebView (WebViewAssetLoader, WebMessageListener jen pro origin aplikace,
-  blokace všech cizích požadavků), nativní ☰ Nabídka se záchranou „Obnovit výchozí skin“ (vytvoří nové WebView).
-- `.../skins/SkinZip.kt` – validace ZIPu; `SkinManager.kt` – instalace přes dočasnou složku, výměna až po úspěchu.
-- `ui/` – `index.html`, `base.css`, `app.js`; `skins/raster`, `skins/sleeve`.
+### Fáze 2 (v0.2)
+- **Index v Rustu** (`player-core/src/library.rs`): `rusqlite` 0.43 (zabudované SQLite) v `files/library.db`,
+  tagy přes `lofty` 0.25. Migrace přes `PRAGMA user_version`, každá v transakci (přerušená se vrátí celá).
+  Tabulky: `roots`, `artists`, `albums`, `tracks`, `playlists`, `playlist_items` (vlastní pořadí), `state`.
+- **Identita skladby = URI dokumentu**, ne název. Opakovaný sken je UPSERT; nezměněné soubory (velikost + čas)
+  se nečtou znovu. Chybějící soubory se skryjí (`available = 0`) **jen po úplném skenu**; zrušený/selhaný
+  sken nic neskryje. Skladby se nikdy nemažou → playlisty zůstanou celé i při nedostupné složce.
+- **Rekurzivní sken** (`android-app/.../library/MusicLibrary.kt`) jen povolených složek přes SAF, na vlákně
+  `osp-scan`, zrušitelný, opakovatelný (tlačítko Přeskenovat). Více složek; odebrání složky skladby jen skryje.
+  Složka z v0.1 se při prvním spuštění převede do knihovny.
+- **Poškozené tagy**: tolerantní čtení, řídicí znaky pryč, nečitelný text (binární smetí) se zahodí →
+  název souboru + `tag_error`. Sken nikdy nespadne kvůli jednomu souboru.
+- **Obaly**: vložený obrázek → `cover.jpg` / `cover.png` / `folder.jpg` ve složce → typografická karta.
+  Ukládají se jen náhledy 160 px (řádky) a 720 px (přehrávač, systémová notifikace); dekódování s
+  `inSampleSize`, nikdy celý obří obrázek. Ve WebView pod `/covers/`.
+- **UI**: přepínač Přehrávač / Knihovna; záložky Skladby, Alba, Interpreti, Složky, Playlisty; hledání bez
+  ohledu na diakritiku a velikost písmen (název, interpret, album, soubor, složka); řazení skladeb (název,
+  interpret, album, nově přidané, délka) a alb (název, interpret, rok); detail alba/interpreta/složky;
+  playlisty: vytvořit, přejmenovat, smazat, přidat skladbu (⋯), posun nahoru/dolů, odebrání; „Přehrát vše“.
+  Fronta je kopie (přehrání z playlistu nebo seznamu ji nahradí; úprava playlistu frontu nemění).
+- **Systémové Zpět**: zavře panel → o úroveň výš v knihovně → přehrávač → teprve pak opustí aplikaci.
+- Interpret, album a obal se předávají i do MediaSession (notifikace / zamčená obrazovka).
+- Webové UI smí volat jen vyjmenované metody knihovny (`UI_LIB_METHODS` v `MainActivity`); sken a
+  správa složek mezi nimi nejsou.
+- Skiny Raster a Sleeve mají vlastní podobu knihovny (Raster: hustý zelený seznam bez náhledů; Sleeve:
+  dlaždice alb s obaly, přehrávač jako lišta dole).
 
 ## Co bylo ověřeno a čím
 
-**Automatické testy (spuštěno, prošlo):**
-- `cd player-core && cargo test` – **5/5**: MP3 44,1 kHz stereo (frekvence, kanály, délka ±2 rámce, nenulový signál),
-  FLAC 48 kHz mono 24 bit (přesně 72 000 framů), textový soubor jako .mp3 → chyba bez paniky, prázdný soubor → chyba.
-- `cd android-app && ./gradlew testDebugUnitTest` – **15/15** (`SkinZipTest`): platný skin, skin v jediné složce,
-  zip-slip `../`, absolutní cesta, `\`, `.js`, `.html`, `.svg`, příliš mnoho souborů, příliš velký soubor,
-  chybějící CSS/manifest, neplatný manifest, vyhrazené id, ne-ZIP, pravidla CSS (`@import`, externí URL,
-  `image-set("http://…")`, `../`, chybějící soubor, `expression`; povoleno `content:`, `data:image`, relativní cesty).
-- `./gradlew assembleDebug` – sestavení včetně Rust knihoven pro `arm64-v8a`, `armeabi-v7a`, `x86_64`.
-- Sloučený manifest: **bez** `INTERNET` i `ACCESS_NETWORK_STATE`.
+### Automatické testy (spuštěno, prošlo)
+- `cd player-core && cargo test` – **13/13**:
+  - dekodér (5): MP3 44,1 kHz stereo, FLAC 48 kHz mono 24 bit (přesný počet framů), ne-audio, prázdný soubor;
+  - knihovna (8): tagy s diakritikou + vložený obal; **poškozený tag** (sken projde, název = soubor,
+    `tag_error`); **opakovaný sken bez duplicit** a bez nového čtení; skrytí jen po úplném skenu,
+    **playlist zachová všechny položky** a skladba se vrátí se stejným id; hledání bez diakritiky
+    (`kun` → „Kůň“) i s `%`; alba/interpreti/složky; **pořadí playlistu po znovuotevření DB**
+    (přesun, odebrání, duplicitní položka); migrace opakovaně.
+- `cd android-app && ./gradlew testDebugUnitTest` – **15/15** (validátor ZIP skinů).
+- `./gradlew assembleDebug` – Rust (včetně SQLite) pro `arm64-v8a`, `armeabi-v7a`, `x86_64`.
 
-**Na telefonu (Samsung SM-S938B, Android API 37, arm64):**
-- Ověřeno: instalace APK a volání **Kotlin → Rust → Kotlin** (`logcat: JNI smoke: player-core 0.1.0 zdraví Kotlin`).
-- Aktuální APK je nainstalovaná. Na telefonu jsou připravené testovací soubory:
-  `/sdcard/Music/OSP-test` (4 syntetické skladby: MP3 44,1 kHz stereo, FLAC 48 kHz mono 24 bit,
-  krátké MP3 22 kHz mono, FLAC 96 kHz stereo), `/sdcard/Music/OSP-empty` (bez hudby),
-  `/sdcard/Download/OSP-skins` (`amber.zip` platný, `broken-js.zip`, `broken-external.zip`, `not-a-zip.zip`).
+### Fáze 1 na zařízení (běh 1, souhrn)
+Měřeno z `dumpsys media.audio_flinger`: přepnutí Raster → Sleeve → Amber → Raster během hraní s 0 underruny;
+přirozený konec dohraje celý soubor do posledního vzorku; ruční přepnutí zahodí čekající audio; hraje se
+zhasnutým displejem; systémová pauza a návrat do aplikace na stejné pozici; rotace bez druhé smyčky;
+chybné ZIPy odmítnuty; prázdná složka s hláškou. (Podrobnosti v historii tohoto souboru, commit 264530b.)
 
-**Náhled na počítači (Chromium, viewport 375×812, stejné HTML/CSS, stav vložený ručně – bez zvuku):**
-- Raster, Sleeve a Amber se vykreslí výrazně odlišně (tmavý LCD / světlá velká karta / ovládání nahoře);
-  bez vodorovného přetečení. Neexistující stylesheet → zůstal původní skin. Nalezené chyby (přetékání Sleeve,
-  useknutý titulek Rasteru) opraveny.
-
-**Ruční test vlastníka na telefonu (2026-11-29 04:19–04:23) + kontrola logcatu a dat aplikace:**
-- Vlastník aplikaci vyzkoušel a potvrdil, že hraje a vypadá dobře (subjektivní hodnocení, bez měření).
-- Logcat: otevřeny všechny 4 testovací skladby se **správnými parametry** – 44 100 Hz/2 ch, 48 000 Hz/1 ch,
-  22 050 Hz/1 ch, 96 000 Hz/2 ch, délky přesně podle zdroje (1 984 500 / 960 000 / 132 300 / 1 440 000 framů).
-- Skladba 03 (6 s) otevřena 04:19:56.3, další 04:20:03.1 → **přirozený auto-přechod** proběhl po dohrání
-  (≈6,8 s; mezera mezi skladbami nebyla měřena).
-- Import chybných ZIPů na zařízení odmítnut se správnými hláškami: `.js` soubor, `https:` v CSS, ne-ZIP.
-- `amber.zip` nainstalován (`files/skins/amber`); uložený aktivní skin `raster`. Jeden proces, žádný pád.
-
-**Test dokončení fáze 1 na zařízení (2026-11-29 04:24–04:30, Samsung SM-S938B, API 37).**
-Řízeno přes `adb` (klepání do UI, systémová mediální tlačítka); měřeno z `dumpsys media.audio_flinger`
-(počítadlo odehraných snímků a underrunů stopy aplikace), `dumpsys media_session`, logcatu a UI dumpu:
+### Test fáze 2 na zařízení (Samsung SM-S938B, Android API 37, debug build, 2026-11-29 04:53–05:16)
+Testovací knihovna: `python tools/make-test-library.py` → 304 souborů (30 alb × 10, 10 interpretů,
+vnořené složky, 10 alb s vloženým obalem, 10 s `cover.jpg`, 10 bez obalu, 3 skladby bez tagů,
+3 soubory s poškozeným ID3, 1 textový soubor s příponou .mp3), 7,3 MB, nahráno do `Music/OSP-library`.
+Ovládáno přes `adb` (klepání do UI), čísla z logcatu (`OSP-Library`, `OSP-Perf`) a ze stažené DB.
 
 | Krok | Výsledek |
 |---|---|
-| MP3 a FLAC s odlišnými parametry | ✅ 44,1 kHz/2 ch, 48 kHz/1 ch 24 bit, 22,05 kHz/1 ch, 96 kHz/2 ch – parametry stopy v AudioFlingeru odpovídají souboru |
-| Přepnutí Raster → Sleeve → Amber (ZIP) → Raster během hraní | ✅ stále tatáž stopa, **0 underrunů**, počet snímků plynule rostl; volba uložena |
-| Přirozený konec skladby | ✅ 02 odehrála přesně 960 000 snímků, 03 přesně 132 300 = celý soubor; pak auto-přechod |
-| Ruční přepnutí skladby | ✅ stará stopa ukončena s `flushed=24000` (čekající audio zahozeno) |
-| Zhasnutý displej | ✅ hraje dál (+~153 000 snímků za ~3 s u 48 kHz), 0 underrunů |
-| Pauza systémovým ovládáním (media button přes `cmd media_session dispatch pause`) | ✅ session PAUSED, stopa neaktivní |
-| Návrat do aplikace | ✅ UI: PAUZA, 02, 0:04/0:20; Přehrát → tatáž stopa, žádné nové otevření souboru, 0:04 → 0:07 |
-| Rotace na šířku a zpět během hraní | ✅ hraje tatáž stopa, 0 underrunů, jeden proces, jedno vlákno `osp-playback`, nová stránka si načetla stav |
-| Chybné ZIPy (`.js`, `https:` v CSS, ne-ZIP) | ✅ odmítnuty s vysvětlením, vzhled zachován (test vlastníka) |
-| Prázdná složka | ✅ hláška „Ve složce nejsou žádné soubory MP3 ani FLAC.“, nic nehraje, bez pádu |
+| Převod složky z v0.1 | ✅ OSP-empty automaticky přidána do knihovny a proskenována |
+| 1. sken (prázdná DB) | ✅ 304 souborů, přečteno 304, 0 chyb, **4,5 s**; 30 alb dostalo rozhodnutí o obalu |
+| 2. sken (migrace 2 vynutila nové čtení tagů) | ✅ přečteno 304, **2,5 s** |
+| 3. sken (beze změn) | ✅ **přečteno 0**, 0,5 s |
+| Duplicity po 3 skenech | ✅ 304 skladeb, **0 duplicitních URI**, 30 alb, 10 interpretů |
+| Obaly | ✅ 20 alb s obalem (10 vložených + 10 `cover.jpg`), 10 bez → typografická karta; 40 náhledů |
+| Poškozené tagy / ne-audio soubor | ✅ sken nespadl; název = soubor, `tag_error` zapsán (4 soubory) |
+| Studený start → **první použitelný seznam** (304 skladeb, hotová DB) | **213 / 219 / 272 ms** od startu procesu (3 měření); dotaz do DB 2,2–2,3 ms |
+| Hledání (dotaz → vykresleno) | **13–31 ms** (5 dotazů, 29–304 výsledků); dotaz do DB 0,7–7,9 ms |
+| Playlist: vytvořit, přidat 3 skladby, posunout, **force-stop + start** | ✅ pořadí zachováno (Cesta, Město, Hory) |
+| Přehrát album z knihovny | ✅ fronta 10 skladeb, auto-přechody, interpret/album/obal v UI |
+| Přepnutí skinu během přehrávání z knihovny | ✅ Raster → Sleeve, hraje dál |
+| Systémové Zpět | ✅ zavřelo panel; z detailu alba zpět na alba; aplikace zůstala otevřená |
 
-Nalezeno a opraveno: ve skinu Raster byla výzva prázdné fronty odsunutá na spodek obrazovky
-(prázdný seznam zabíral výšku) → `ui/base.css` skrývá prázdný seznam; ověřeno screenshotem na telefonu.
+Časy otevření a hledání jsou nad hotovým indexem; doba prvního skenu je uvedena zvlášť.
+
+Nalezeno a opraveno během testu:
+1. Poškozený ID3 tag se zobrazil jako binární smetí → kontrola uvěřitelnosti textu + migrace 2 (nové čtení).
+2. Klávesnice zakrývala panel s polem pro název playlistu (edge-to-edge) → odsazení počítá s IME.
+3. Systémové Zpět zavíralo aplikaci i uvnitř knihovny → Zpět nejdřív obslouží UI.
+4. Sleeve: posun fronty na aktuální skladbu odroloval celou stránku (obal mimo obrazovku) → posouvá se jen seznam.
+Kromě toho na počítači (náhled se zkušebními daty) opraveny 4 chyby rozložení Sleeve.
 
 ## Co NEBYLO ověřeno
 
-- Pauza přímo z ovládání na zamčené obrazovce/notifikaci prstem – testováno systémovým media button
-  příkazem, který jde stejnou cestou přes MediaSession, ale ne klepnutím na lock screen.
-- Fyzická sluchátka a Bluetooth (fáze 5).
-- Poslech uchem při přepnutí skinu – výpadek posuzován objektivně počítadlem underrunů, ne sluchem.
+- **Zrušení skenu na zařízení** – sken 300 skladeb trvá 0,5–4,5 s, tlačítko jsem nestihl použít;
+  chování „zrušený sken nic neskryje“ ověřuje jen automatický test.
+- Odebrání složky z knihovny na zařízení (jen implementováno, bez testu).
+- Knihovna s tisíci skladbami (výkon s 10 000 položkami je úkol fáze 9).
+- Obal v systémové notifikaci (předává se `artworkUri`, vizuálně nekontrolováno).
+- Skutečná uživatelská knihovna (jen syntetická testovací).
 
 ## Jak spustit
 
 ```sh
 cd android-app && ./gradlew assembleDebug && adb install -r app/build/outputs/apk/debug/app-debug.apk
+python tools/make-test-library.py          # volitelně: testovací knihovna do build/test-library
 ```
-Podrobnosti v [BUILD.md](BUILD.md).
+Podrobnosti v [BUILD.md](BUILD.md). Měření: `adb logcat -s OSP-Perf OSP-Library`.
 
-## Známá omezení v0.1
+## Známá omezení
 
-- Bez seeku uvnitř skladby (systémové „předchozí“ po 3 s = začátek skladby).
-- Jen mono a stereo; vícekanálové soubory se odmítnou srozumitelnou chybou. Změna parametrů uprostřed souboru se odmítne.
-- MP3 bez Xing/Info hlavičky nemá známou délku (zobrazí `--:--`).
-- Přechod mezi skladbami není gapless. Bez obalů alb (jen typografická karta).
-- Při pauze v posledních ~0,25 s skladby (po `AudioTrack.stop()`) může zbytek dohrát.
-- MediaSession hlásí pozici z okamžiku poslední změny stavu (v `dumpsys media_session` bývá `position=0`);
-  systémová pozice/posuvník se vyřeší se seekem ve fázích 4–5.
-- `applicationId` `cz.osp.player` je pracovní – potvrdit před vydáním. Licence projektu nezvolena.
+- Z v0.1: bez seeku uvnitř skladby; jen mono/stereo; přechody nejsou gapless; MediaSession hlásí pozici
+  z okamžiku poslední změny stavu.
+- Seznamy se vykreslují celé (po dávkách 250 řádků), bez virtualizace – pro 10 000 položek ověřit ve fázi 9.
+- Soubor s příponou .mp3, který není zvuk, se do knihovny dostane (s chybou tagu); při přehrávání se
+  srozumitelně přeskočí.
+- Obal je na úrovni alba; skladba bez alba má typografickou kartu.
+- Pořadí playlistu jen tlačítky ▲▼ (bez tažení).
+- Přesunutý soubor = nová skladba (nové URI); stará se skryje a v playlistu zůstane jako nedostupná.
+- Uživatelský skin z v0.1 (Amber) nezná nové části (přepínač, knihovna) – rozmístí je výchozí Grid;
+  veřejný kontrakt skinů se ustálí ve fázi 3.
+- `applicationId` `cz.osp.player` je pracovní. Licence projektu nezvolena.
 
 ## První úkol na příště
 
-Fáze 2 · v0.2: začít rekurzivním skenem povolených složek mimo UI (zrušitelný, opakovatelný) a ověřit
-`lofty` + `rusqlite` v oficiální dokumentaci před jejich zavedením. Na telefonu je teď vybraná prázdná
-testovací složka – pro další testy vybrat znovu `Music/OSP-test`.
+Fáze 3 · v0.3: ustálit `skin.json` (formát v1: `id`, název, autor, verze skinu, verze formátu) a
+sepsat veřejný kontrakt v `docs/SKINS.md` z aktuálních částí UI (včetně knihovny z v0.2), pak sdílený
+validátor a instalaci přes Files/Sdílet. Na telefonu je teď v knihovně `OSP-library` a `OSP-empty`.

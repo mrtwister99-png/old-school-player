@@ -4,12 +4,12 @@ Offline hudební přehrávač pro Android, ve kterém si vzhled – včetně roz
 Jeden chce malý zelený LCD a hustý seznam, druhý velký obal a obří pauzu. Oba mají stejnou aplikaci,
 stejné příkazy, stejnou frontu a stejný motor.
 
-- **Jádro v Rustu** (`player-core/`) – dekódování MP3 a FLAC přes Symphonia.
+- **Jádro v Rustu** (`player-core/`) – dekódování MP3 a FLAC (Symphonia), tagy (lofty) a index knihovny (SQLite).
 - **Android v Kotlinu** (`android-app/`) – výběr složky, služba, `AudioTrack`, Media3 session.
 - **UI v HTML/CSS** (`ui/`) ve WebView, **skiny** (`skins/`) jako deklarativní balíčky bez JavaScriptu.
 - Bez účtu, bez internetu (aplikace nemá oprávnění INTERNET).
 
-Stav: **v0.1 – prototyp ve vývoji.** Viz [docs/STATUS.md](docs/STATUS.md) a [docs/ROADMAP.md](docs/ROADMAP.md).
+Stav: **v0.2 – knihovna, obaly a playlisty (prototyp ve vývoji).** Viz [docs/STATUS.md](docs/STATUS.md) a [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Dokumentace
 

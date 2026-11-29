@@ -71,3 +71,67 @@ button { font: inherit; color: inherit; cursor: pointer; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* ---------------------------------------------------------------- v0.2: knihovna
+ * Atributy na .player: data-view (player | library), data-tab, data-cover, data-scanning,
+ * data-sheet (open). Skin rozhoduje, co je v kterém pohledu vidět; tady je jen funkční základ.
+ */
+.library { display: none; flex-direction: column; gap: 8px; min-height: 0; }
+.player[data-view="library"] .library { display: flex; flex: 1; }
+.player[data-view="library"] .queue,
+.player[data-view="library"] .artwork { display: none; }
+
+.views { display: flex; gap: 4px; }
+.view-button { flex: 1; padding: 8px; background: none; border: 1px solid currentColor; }
+.view-button[aria-pressed="true"] { font-weight: bold; }
+
+.library-tabs { display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none; }
+.library-tab { flex: 1 0 auto; padding: 8px 10px; background: none; border: 0; border-bottom: 2px solid transparent; }
+.library-tab[aria-selected="true"] { border-bottom-color: currentColor; font-weight: bold; }
+.library-toolbar { display: flex; gap: 6px; }
+.library-search { flex: 1; min-width: 0; font: inherit; padding: 8px; }
+.library-sort { font: inherit; padding: 6px; }
+.library-header { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.library-heading { flex: 1; min-width: 0; font-weight: bold; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.library-actions { display: flex; gap: 6px; flex-wrap: wrap; width: 100%; }
+.library-actions:empty { display: none; }
+.library-list { list-style: none; margin: 0; padding: 0; overflow-y: auto; flex: 1; min-height: 0; }
+
+.lib-row { display: flex; align-items: center; gap: 4px; }
+.lib-main {
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px;
+  background: none; border: 0; padding: 6px 0; text-align: left;
+}
+.lib-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.lib-title, .lib-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lib-sub { font-size: .8em; opacity: .75; }
+.lib-meta { font-size: .8em; opacity: .75; font-variant-numeric: tabular-nums; }
+.lib-thumb { width: 40px; height: 40px; flex: none; object-fit: cover; }
+.lib-thumb-card {
+  display: grid; place-items: center; font-weight: bold;
+  background: hsl(var(--art-hue, 0) 35% 40%); color: #fff;
+}
+.lib-more, .lib-move, .lib-remove { flex: none; min-width: 40px; min-height: 40px; background: none; border: 0; }
+.lib-move:disabled { opacity: .3; }
+.lib-row[data-unavailable="true"] .lib-main { opacity: .45; }
+
+.scan-status { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: .85em; }
+.scan-text { flex: 1; min-width: 0; }
+.scan-buttons { display: flex; gap: 4px; }
+
+.artwork-card { position: relative; overflow: hidden; }
+.artwork-image { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+
+.sheet {
+  position: fixed; inset: 0; z-index: 10; background: #0008;
+  display: flex; align-items: flex-end; justify-content: center;
+}
+.sheet-panel {
+  width: 100%; max-width: 520px; max-height: 80%; overflow-y: auto;
+  background: #222; color: #eee; padding: 16px; display: flex; flex-direction: column; gap: 8px;
+}
+.sheet-title { margin: 0; font-size: 1.1em; overflow-wrap: anywhere; }
+.sheet-body { display: flex; flex-direction: column; gap: 6px; }
+.sheet-form { display: flex; gap: 6px; }
+.sheet-input { flex: 1; min-width: 0; font: inherit; padding: 8px; }
+.sheet-option { text-align: left; padding: 10px; }

@@ -43,7 +43,8 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.google.common.util.concurrent.ListenableFuture
 import cz.osp.player.App
-import cz.osp.player.library.FolderScanner
+import android.os.SystemClock
+import cz.osp.player.library.ScanProgress
 import cz.osp.player.playback.EngineSnapshot
 import cz.osp.player.playback.PlaybackService
 import cz.osp.player.playback.PlayerEngine
@@ -63,6 +64,7 @@ import java.util.concurrent.Executors
 class MainActivity : ComponentActivity() {
     private val app get() = application as App
     private val engine get() = app.engine
+    private val library get() = app.library
     private val skins get() = app.skins
     private val io = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
@@ -76,6 +78,9 @@ class MainActivity : ComponentActivity() {
     private var controllerFuture: ListenableFuture<MediaController>? = null
 
     private val engineListener = PlayerEngine.Listener { pushState() }
+    private val scanListener: (ScanProgress) -> Unit = { sendScan(it) }
+    private val libraryChanged: () -> Unit = { send(JSONObject().put("type", "library-changed")) }
+    private var firstListLogged = false
 
     private val pickFolder = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) onFolderPicked(uri)
@@ -101,7 +106,10 @@ class MainActivity : ComponentActivity() {
         setContentView(buildLayout())
         createWebView()
         engine.addListener(engineListener)
-        restoreFolderIfNeeded()
+        library.addScanListener(scanListener)
+        library.addChangeListener(libraryChanged)
+        migrateV01Folder()
+        installBackHandler()
         maybeAskNotificationPermission()
     }
 
@@ -133,6 +141,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         engine.removeListener(engineListener)
+        library.removeScanListener(scanListener)
+        library.removeChangeListener(libraryChanged)
         destroyWebView()
         io.shutdown()
         super.onDestroy()
@@ -171,7 +181,9 @@ class MainActivity : ComponentActivity() {
 
         ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
-            v.updatePadding(left = bars.left, top = bars.top, right = bars.right, bottom = bars.bottom)
+            // Klávesnice (IME) zmenší obsah zespodu, jinak by zakryla vyhledávání a panel s polem.
+            val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+            v.updatePadding(left = bars.left, top = bars.top, right = bars.right, bottom = maxOf(bars.bottom, ime.bottom))
             WindowInsetsCompat.CONSUMED
         }
         return root
@@ -181,7 +193,7 @@ class MainActivity : ComponentActivity() {
         val menu = PopupMenu(this, anchor)
         val active = skins.active().id
         val skinList = skins.list()
-        menu.menu.add(0, MENU_FOLDER, 0, "Vybrat složku s hudbou…")
+        menu.menu.add(0, MENU_FOLDER, 0, "Přidat složku s hudbou…")
         skinList.forEachIndexed { i, s ->
             val label = (if (s.id == active) "● " else "○ ") + "Skin: " + s.name + if (s.builtin) "" else " (vlastní)"
             menu.menu.add(1, MENU_SKIN_BASE + i, 10 + i, label)
@@ -210,6 +222,7 @@ class MainActivity : ComponentActivity() {
             .setDomain(HOST)
             .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this))
             .addPathHandler("/userskins/", WebViewAssetLoader.InternalStoragePathHandler(this, skins.userSkinsDir))
+            .addPathHandler("/covers/", WebViewAssetLoader.InternalStoragePathHandler(this, library.coversDir))
             .build()
         val wv = WebView(this)
         wv.settings.apply {
@@ -278,7 +291,14 @@ class MainActivity : ComponentActivity() {
                 sentQueueVersion = -1
                 sendSkin(skins.active())
                 pushState()
+                sendScan(library.progress)
             }
+            "lib" -> libCall(msg)
+            "play-tracks" -> playTracks(msg)
+            "scan" -> library.scanAll()
+            "scan-cancel" -> library.cancelScan()
+            "root-remove" -> confirmRemoveRoot(msg.optLong("id", -1), msg.optString("name"))
+            "perf" -> onPerf(msg)
             "play-pause" -> engine.togglePlayPause()
             "next" -> engine.next()
             "prev" -> engine.previous()
@@ -301,6 +321,9 @@ class MainActivity : ComponentActivity() {
             .put("index", s.index)
             .put("count", s.queue.size)
             .put("title", cur?.title ?: "")
+            .put("artist", cur?.artist ?: JSONObject.NULL)
+            .put("album", cur?.album ?: JSONObject.NULL)
+            .put("cover", if (cur?.albumId != null && cur.cover > 0) "/covers/${cur.albumId}-l.jpg?v=${cur.cover}" else JSONObject.NULL)
             .put("format", cur?.extension?.uppercase() ?: "")
             .put("sampleRate", s.sampleRate)
             .put("channels", s.channels)
@@ -308,7 +331,7 @@ class MainActivity : ComponentActivity() {
             .put("durationMs", s.durationMs)
             .put("error", s.error ?: JSONObject.NULL)
             .put("queueVersion", s.queueVersion)
-            .put("hasFolder", prefs.getString(PREF_FOLDER, null) != null)
+
         if (s.queueVersion != sentQueueVersion) {
             json.put("queue", JSONArray(s.queue.map { it.title }))
             sentQueueVersion = s.queueVersion
@@ -366,30 +389,108 @@ class MainActivity : ComponentActivity() {
             Log.w(TAG, "poskytovatel nedovolil trvalé oprávnění", e)
             Toast.makeText(this, "Oprávnění ke složce platí jen do restartu aplikace", Toast.LENGTH_LONG).show()
         }
-        prefs.edit().putString(PREF_FOLDER, uri.toString()).apply()
-        scan(uri, announce = true)
+        library.addRoot(uri)
     }
 
-    private fun restoreFolderIfNeeded() {
-        if (engine.snapshot().queue.isNotEmpty()) return // engine už frontu má (např. po rotaci)
-        val saved = prefs.getString(PREF_FOLDER, null)?.let(Uri::parse) ?: return
-        val granted = contentResolver.persistedUriPermissions.any { it.uri == saved && it.isReadPermission }
-        if (granted) scan(saved, announce = false) else showMessage("Oprávnění ke složce vypršelo – vyber ji znovu.")
-    }
-
-    private fun scan(uri: Uri, announce: Boolean) {
-        io.execute {
-            val result = runCatching { FolderScanner.scan(applicationContext, uri) }
-            main.post {
-                result.onSuccess { tracks ->
-                    engine.setQueue(tracks)
-                    if (tracks.isEmpty()) showMessage("Ve složce nejsou žádné soubory MP3 ani FLAC.")
-                    else if (announce) showMessage("Načteno skladeb: ${tracks.size}")
-                }.onFailure {
-                    Log.w(TAG, "sken složky", it)
-                    showMessage("Složku nelze přečíst: ${it.message}")
+    /**
+     * Systémové „Zpět“ nejdřív nabídne UI (zavřít panel, o úroveň výš v knihovně, na přehrávač).
+     * Když UI nic nezpracuje nebo je rozbité, chová se Zpět standardně.
+     */
+    private fun installBackHandler() {
+        val callback = object : androidx.activity.OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                val wv = webView
+                if (wv == null || !pageReady) {
+                    passBack()
+                    return
+                }
+                wv.evaluateJavascript("!!(window.osp&&window.osp.back&&window.osp.back())") { handled ->
+                    if (handled != "true") passBack()
                 }
             }
+
+            private fun passBack() {
+                isEnabled = false
+                onBackPressedDispatcher.onBackPressed()
+                isEnabled = true
+            }
+        }
+        onBackPressedDispatcher.addCallback(this, callback)
+    }
+
+    /** v0.1 si pamatovala jednu složku v preferencích; převede ji do knihovny. */
+    private fun migrateV01Folder() {
+        val saved = prefs.getString(PREF_FOLDER, null)?.let(Uri::parse) ?: return
+        prefs.edit().remove(PREF_FOLDER).apply()
+        if (contentResolver.persistedUriPermissions.any { it.uri == saved && it.isReadPermission }) library.addRoot(saved)
+    }
+
+    // ---------------------------------------------------------------- knihovna
+
+    private fun libCall(msg: JSONObject) {
+        val method = msg.optString("method")
+        val reqId = msg.optInt("reqId")
+        if (method !in UI_LIB_METHODS) {
+            Log.w(TAG, "UI nesmí volat metodu knihovny $method")
+            return
+        }
+        val args = msg.optJSONObject("args") ?: JSONObject()
+        io.execute {
+            val reply = JSONObject().put("type", "lib-result").put("reqId", reqId)
+            runCatching { library.call(method, args) }
+                .onSuccess { reply.put("ok", true).put("data", org.json.JSONTokener(it).nextValue()) }
+                .onFailure { reply.put("ok", false).put("error", it.message ?: "chyba") }
+            main.post { send(reply) }
+        }
+    }
+
+    private fun playTracks(msg: JSONObject) {
+        val ids = msg.optJSONArray("ids") ?: return
+        val index = msg.optInt("index", 0)
+        val list = (0 until ids.length()).map { ids.getLong(it) }
+        io.execute {
+            val tracks = runCatching { library.tracksByIds(list) }.getOrElse { emptyList() }
+            // Nedostupné skladby se vynechají – dohledat nový index vybrané skladby.
+            val wanted = list.getOrNull(index)
+            val start = tracks.indexOfFirst { it.id == wanted }.coerceAtLeast(0)
+            main.post {
+                if (tracks.isEmpty()) {
+                    showMessage("Skladby nejsou dostupné (složka chybí nebo byla přesunuta).")
+                } else {
+                    engine.setQueue(tracks)
+                    engine.playIndex(start)
+                }
+            }
+        }
+    }
+
+    private fun sendScan(p: ScanProgress) {
+        send(
+            JSONObject().put("type", "scan").put("running", p.running).put("root", p.rootName).put("phase", p.phase)
+                .put("found", p.found).put("read", p.read).put("failed", p.failed)
+                .put("message", p.message ?: JSONObject.NULL),
+        )
+    }
+
+    private fun confirmRemoveRoot(id: Long, name: String) {
+        if (id < 0) return
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Odebrat složku „$name“?")
+            .setMessage("Skladby z ní zmizí z knihovny. Soubory v telefonu zůstanou a playlisty se nesmažou – po opětovném přidání složky se skladby vrátí.")
+            .setPositiveButton("Odebrat") { _, _ -> library.removeRoot(id) }
+            .setNegativeButton("Zrušit", null)
+            .show()
+    }
+
+    /** Měření z UI se zapisuje do logcatu pod značkou OSP-Perf. */
+    private fun onPerf(msg: JSONObject) {
+        val name = msg.optString("name")
+        val ms = msg.optDouble("ms")
+        if (name == "first-list" && !firstListLogged) {
+            firstListLogged = true
+            Log.i("OSP-Perf", "first-list: ${SystemClock.elapsedRealtime() - app.startedAt} ms od startu procesu, stránka $ms ms, řádků ${msg.optInt("rows")}")
+        } else {
+            Log.i("OSP-Perf", "$name: $ms ms, řádků ${msg.optInt("rows")}")
         }
     }
 
@@ -416,5 +517,12 @@ class MainActivity : ComponentActivity() {
         private const val MENU_IMPORT = 2
         private const val MENU_RESET = 3
         private const val MENU_SKIN_BASE = 100
+
+        /** Metody knihovny, které smí volat webové UI. Sken a správa složek mezi nimi nejsou. */
+        private val UI_LIB_METHODS = setOf(
+            "roots", "stats", "tracks", "albums", "artists", "album_tracks", "artist_tracks", "folders",
+            "playlists", "playlist_items", "playlist_create", "playlist_rename", "playlist_delete",
+            "playlist_add", "playlist_remove_item", "playlist_move_item",
+        )
     }
 }

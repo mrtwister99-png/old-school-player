@@ -167,3 +167,115 @@ pub extern "system" fn Java_cz_osp_player_core_NativeCore_nativeClose<'l>(
         drop(unsafe { Box::from_raw(handle as *mut Mutex<Decoder>) });
     }
 }
+
+// ===========================================================================
+// Knihovna (SQLite + lofty). Jedna instance na proces, chráněná zámkem.
+// ===========================================================================
+
+use std::sync::OnceLock;
+
+use jni::objects::JByteArray;
+use jni::sys::jbyteArray;
+
+use crate::library::Library;
+
+static LIBRARY: OnceLock<Mutex<Option<Library>>> = OnceLock::new();
+
+fn library() -> &'static Mutex<Option<Library>> {
+    LIBRARY.get_or_init(|| Mutex::new(None))
+}
+
+fn with_library<T>(f: impl FnOnce(&mut Library) -> Result<T, String>) -> Result<T, String> {
+    let mut guard = library().lock().map_err(|_| "zámek knihovny je otrávený".to_string())?;
+    let lib = guard.as_mut().ok_or("knihovna není otevřená")?;
+    catch_unwind(AssertUnwindSafe(|| f(lib))).unwrap_or_else(|_| Err("knihovna selhala (panic)".into()))
+}
+
+fn jstr(env: &mut JNIEnv, s: &JString) -> String {
+    env.get_string(s).map(|s| s.into()).unwrap_or_default()
+}
+
+fn return_json(env: &mut JNIEnv, r: Result<serde_json::Value, String>) -> jstring {
+    match r {
+        Ok(v) => env.new_string(v.to_string()).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut()),
+        Err(e) => {
+            throw(env, IO_EXCEPTION, &e);
+            std::ptr::null_mut()
+        }
+    }
+}
+
+/// Otevře (a případně migruje) databázi v interním úložišti aplikace.
+#[no_mangle]
+pub extern "system" fn Java_cz_osp_player_core_NativeCore_nativeLibOpen<'l>(
+    mut env: JNIEnv<'l>,
+    _class: JClass<'l>,
+    path: JString<'l>,
+) {
+    let path = jstr(&mut env, &path);
+    let result = catch_unwind(AssertUnwindSafe(|| Library::open(&path))).unwrap_or_else(|_| Err("panic".into()));
+    match (result, library().lock()) {
+        (Ok(lib), Ok(mut g)) => *g = Some(lib),
+        (Err(e), _) => throw(&mut env, IO_EXCEPTION, &format!("Knihovnu nelze otevřít: {e}")),
+        (_, Err(_)) => throw(&mut env, IO_EXCEPTION, "zámek knihovny je otrávený"),
+    }
+}
+
+/// Obecné volání knihovny: metoda + JSON argumenty → JSON.
+#[no_mangle]
+pub extern "system" fn Java_cz_osp_player_core_NativeCore_nativeLibCall<'l>(
+    mut env: JNIEnv<'l>,
+    _class: JClass<'l>,
+    method: JString<'l>,
+    args: JString<'l>,
+) -> jstring {
+    let method = jstr(&mut env, &method);
+    let args = jstr(&mut env, &args);
+    let r = serde_json::from_str(&args)
+        .map_err(|e| format!("neplatné argumenty: {e}"))
+        .and_then(|a| with_library(|lib| lib.call(&method, &a)));
+    return_json(&mut env, r)
+}
+
+/// Přečte tagy ze souboru a zapíše skladbu. Vlastnictví `fd` přechází na Rust
+/// (zavře se na konci této funkce, i při chybě).
+#[no_mangle]
+pub extern "system" fn Java_cz_osp_player_core_NativeCore_nativeLibScanFile<'l>(
+    mut env: JNIEnv<'l>,
+    _class: JClass<'l>,
+    fd: jint,
+    args: JString<'l>,
+) -> jstring {
+    if fd < 0 {
+        return return_json(&mut env, Err("neplatný deskriptor".into()));
+    }
+    // SAFETY: Kotlin předal deskriptor z detachFd(); zavře ho jen tento File.
+    let file = unsafe { File::from_raw_fd(fd) };
+    let args = jstr(&mut env, &args);
+    let meta = crate::library::read_meta_file(file); // tagy se čtou mimo zámek knihovny
+    let r = serde_json::from_str(&args)
+        .map_err(|e| format!("neplatné argumenty: {e}"))
+        .and_then(|a| with_library(|lib| lib.scan_upsert(&a, &meta)));
+    return_json(&mut env, r)
+}
+
+/// Vrátí bajty vloženého obalu, nebo null. Vlastnictví `fd` přechází na Rust.
+#[no_mangle]
+pub extern "system" fn Java_cz_osp_player_core_NativeCore_nativeLibCover<'l>(
+    env: JNIEnv<'l>,
+    _class: JClass<'l>,
+    fd: jint,
+) -> jbyteArray {
+    if fd < 0 {
+        return std::ptr::null_mut();
+    }
+    // SAFETY: viz výše.
+    let file = unsafe { File::from_raw_fd(fd) };
+    match crate::library::read_cover(file) {
+        Some(bytes) => env
+            .byte_array_from_slice(&bytes)
+            .map(JByteArray::into_raw)
+            .unwrap_or(std::ptr::null_mut()),
+        None => std::ptr::null_mut(),
+    }
+}

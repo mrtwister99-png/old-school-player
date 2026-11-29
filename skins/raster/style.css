@@ -1,5 +1,6 @@
 /* Raster – kompaktní přístroj se zeleným LCD displejem.
- * Obal skrytý, hranatá tlačítka s reliéfem, hustý seznam skladeb. */
+ * Obal skrytý, hranatá tlačítka s reliéfem, hustý seznam skladeb.
+ * Knihovna (v0.2) se zobrazí pod displejem a tlačítky místo fronty. */
 
 html, body { background: #1a1b1c; }
 body { font-family: "Roboto Mono", "Droid Sans Mono", monospace; color: #c8cbc4; }
@@ -11,8 +12,9 @@ body { font-family: "Roboto Mono", "Droid Sans Mono", monospace; color: #c8cbc4;
     "display"
     "timeline"
     "transport"
-    "queue";
-  grid-template-rows: auto auto auto 1fr;
+    "views"
+    "main";
+  grid-template-rows: auto auto auto auto 1fr;
   gap: 8px;
   height: 100%;
   padding: 10px;
@@ -32,6 +34,7 @@ body { font-family: "Roboto Mono", "Droid Sans Mono", monospace; color: #c8cbc4;
   grid-template-areas:
     "status time"
     "title  title"
+    "artist artist"
     "meta   meta";
   gap: 2px 8px;
   padding: 8px 10px;
@@ -44,7 +47,7 @@ body { font-family: "Roboto Mono", "Droid Sans Mono", monospace; color: #c8cbc4;
   font-size: 12px;
   letter-spacing: .04em;
 }
-.display-status { grid-area: status; }
+.display-status { grid-area: status; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .display-time {
   grid-area: time;
   font-size: 22px;
@@ -59,9 +62,10 @@ body { font-family: "Roboto Mono", "Droid Sans Mono", monospace; color: #c8cbc4;
   white-space: nowrap;
   font-size: 16px;
   font-weight: bold;
-  padding: 4px 0;
+  padding: 4px 0 0;
 }
 .display-title-text { display: block; overflow: hidden; text-overflow: ellipsis; }
+.display-artist { grid-area: artist; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-height: 1em; }
 .display-meta { grid-area: meta; display: flex; justify-content: space-between; font-size: 11px; }
 
 /* --- průběh ------------------------------------------------------------- */
@@ -94,9 +98,17 @@ body { font-family: "Roboto Mono", "Droid Sans Mono", monospace; color: #c8cbc4;
 .btn .icon { font-size: 16px; line-height: 1; }
 .btn-play-pause { background: #46494c; color: #c7e85a; }
 
+/* --- přepínač pohledů --------------------------------------------------- */
+.views { grid-area: views; gap: 6px; }
+.view-button {
+  min-height: 36px; background: #3a3d40; color: #e6e6e6; font-size: 11px; text-transform: uppercase;
+  border: 2px solid; border-color: #5d6164 #17181a #17181a #5d6164;
+}
+.view-button[aria-pressed="true"] { border-color: #17181a #5d6164 #5d6164 #17181a; background: #2b2d2f; color: #c7e85a; font-weight: normal; }
+
 /* --- fronta ------------------------------------------------------------- */
 .queue {
-  grid-area: queue;
+  grid-area: main;
   min-height: 0;
   display: flex;
   flex-direction: column;
@@ -124,4 +136,38 @@ body { font-family: "Roboto Mono", "Droid Sans Mono", monospace; color: #c8cbc4;
 .queue-empty { padding: 12px; font-size: 12px; color: #9bbc0f; }
 .btn-folder-empty { flex-direction: row; width: 100%; }
 
-.message { background: #0f380f; color: #9bbc0f; border: 2px solid #9bbc0f; border-radius: 0; font-size: 12px; }
+/* --- knihovna ----------------------------------------------------------- */
+.library {
+  grid-area: main; gap: 6px; padding: 6px;
+  background: #101112; border: 2px solid; border-color: #121314 #4a4d50 #4a4d50 #121314;
+}
+.library-tab { color: #8a8f87; font-size: 11px; text-transform: uppercase; padding: 6px 8px; }
+.library-tab[aria-selected="true"] { color: #9bbc0f; border-bottom-color: #9bbc0f; font-weight: normal; }
+.library-search, .library-sort, .sheet-input {
+  background: #0f380f; color: #9bbc0f; border: 2px solid; border-color: #121314 #4a4d50 #4a4d50 #121314;
+  border-radius: 0; font-family: inherit; font-size: 13px;
+}
+.library-search::placeholder { color: #56664a; }
+.library-header { color: #9bbc0f; font-size: 12px; text-transform: uppercase; }
+.library-back { flex-direction: row; min-height: 32px; min-width: 40px; font-size: 18px; }
+.btn-small { min-height: 30px; flex-direction: row; padding: 2px 8px; font-size: 10px; }
+.lib-thumb, .lib-thumb-card { display: none; }
+.lib-main { padding: 3px 4px; gap: 6px; color: #9bbc0f; font-size: 12px; line-height: 1.25; }
+.lib-sub { color: #56664a; opacity: 1; font-size: 11px; }
+.lib-meta { color: #56664a; opacity: 1; }
+.lib-number { color: #56664a; }
+.lib-more, .lib-move, .lib-remove { color: #8a8f87; min-width: 34px; min-height: 34px; }
+.lib-row + .lib-row { border-top: 1px solid #1d1f21; }
+.lib-main:active { background: #9bbc0f; color: #0f380f; }
+.library-empty { color: #9bbc0f; font-size: 12px; margin: 8px 4px; }
+.scan-status { color: #8a8f87; font-size: 11px; border-top: 1px solid #2b2d2f; padding-top: 4px; }
+
+.sheet-panel {
+  background: #2b2d2f; color: #c8cbc4; border: 2px solid; border-color: #5d6164 #17181a #17181a #5d6164;
+  font-size: 13px;
+}
+.sheet-title { color: #9bbc0f; font-size: 14px; text-transform: uppercase; }
+.sheet-option, .sheet-ok, .sheet-close { flex-direction: row; justify-content: flex-start; min-height: 40px; }
+.sheet-danger { color: #ff8a7a; }
+
+.message { background: #0f380f; color: #9bbc0f; border: 2px solid #9bbc0f; border-radius: 0; font-size: 12px; z-index: 20; }

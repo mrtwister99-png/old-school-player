@@ -1,6 +1,8 @@
 package cz.osp.player
 
 import android.app.Application
+import android.os.SystemClock
+import cz.osp.player.library.MusicLibrary
 import cz.osp.player.playback.PlayerEngine
 import cz.osp.player.skins.SkinManager
 
@@ -13,10 +15,16 @@ class App : Application() {
         private set
     lateinit var skins: SkinManager
         private set
+    lateinit var library: MusicLibrary
+        private set
+
+    /** Čas startu procesu pro měření „první použitelný seznam“. */
+    val startedAt: Long = SystemClock.elapsedRealtime()
 
     override fun onCreate() {
         super.onCreate()
         engine = PlayerEngine(this)
         skins = SkinManager(this)
+        library = MusicLibrary(this)
     }
 }

@@ -16,7 +16,10 @@ import com.google.common.util.concurrent.ListenableFuture
  * odtud předává témuž enginu, který ovládá i webové UI.
  */
 @UnstableApi
-class EnginePlayer(private val engine: PlayerEngine) : SimpleBasePlayer(Looper.getMainLooper()) {
+class EnginePlayer(
+    private val engine: PlayerEngine,
+    private val coversDir: java.io.File,
+) : SimpleBasePlayer(Looper.getMainLooper()) {
 
     private val engineListener = PlayerEngine.Listener { invalidateState() }
 
@@ -54,7 +57,15 @@ class EnginePlayer(private val engine: PlayerEngine) : SimpleBasePlayer(Looper.g
         val key = s.queueVersion to (s.index to s.durationMs)
         if (key != cachedKey) {
             cachedPlaylist = s.queue.mapIndexed { i, t ->
-                val meta = MediaMetadata.Builder().setTitle(t.title).setDisplayTitle(t.title).build()
+                val meta = MediaMetadata.Builder()
+                    .setTitle(t.title).setDisplayTitle(t.title)
+                    .setArtist(t.artist).setAlbumTitle(t.album)
+                    .apply {
+                        if (t.albumId != null && t.cover > 0) {
+                            setArtworkUri(android.net.Uri.fromFile(java.io.File(coversDir, "${t.albumId}-l.jpg")))
+                        }
+                    }
+                    .build()
                 MediaItemData.Builder("${s.queueVersion}:$i")
                     .setMediaItem(MediaItem.Builder().setMediaId(t.uri.toString()).setMediaMetadata(meta).build())
                     .setDurationUs(if (i == s.index && s.durationMs > 0) s.durationMs * 1000 else C.TIME_UNSET)

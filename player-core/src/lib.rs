@@ -4,6 +4,7 @@
 //! CSS ani aktivní skin. Na Androidu se volá přes JNI z `cz.osp.player.core.NativeCore`.
 
 pub mod decoder;
+pub mod library;
 
 #[cfg(target_os = "android")]
 mod jni_api;

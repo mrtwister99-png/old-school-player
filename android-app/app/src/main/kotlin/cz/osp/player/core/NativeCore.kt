@@ -22,6 +22,20 @@ object NativeCore {
     @JvmStatic external fun nativeRead(handle: Long, out: FloatArray): Int
 
     @JvmStatic external fun nativeClose(handle: Long)
+
+    // ---- knihovna (player-core/src/library.rs) ----
+
+    /** Otevře/migruje databázi knihovny. */
+    @JvmStatic external fun nativeLibOpen(path: String)
+
+    /** Metoda knihovny s JSON argumenty → JSON. Chyba = IOException se srozumitelnou zprávou. */
+    @JvmStatic external fun nativeLibCall(method: String, argsJson: String): String
+
+    /** Přečte tagy z [fd] a zapíše skladbu. Vlastnictví fd přechází na Rust. */
+    @JvmStatic external fun nativeLibScanFile(fd: Int, argsJson: String): String
+
+    /** Vložený obal z [fd], nebo null. Vlastnictví fd přechází na Rust. */
+    @JvmStatic external fun nativeLibCover(fd: Int): ByteArray?
 }
 
 /**

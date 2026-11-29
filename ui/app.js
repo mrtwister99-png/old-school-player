@@ -1,6 +1,7 @@
 // Old School Player – vlastní JS společného UI.
 // Jediný skript stránky. Zobrazuje stav, který posílá nativní engine, a posílá
 // omezenou sadu povelů. Nepřehrává žádný zvuk (žádné <audio>) a nevymýšlí čas.
+// Všechny texty z knihovny (názvy, tagy) se vkládají přes textContent, nikdy jako HTML.
 'use strict';
 (() => {
   const bridge = window.ospNative; // WebMessageListener, jen pro origin aplikace
@@ -11,6 +12,7 @@
   const el = {
     status: $('.display-status'),
     title: $('.display-title-text'),
+    artist: $('.display-artist'),
     position: $('.display-position'),
     format: $('.display-format'),
     elapsed: $('.time-elapsed'),
@@ -19,9 +21,23 @@
     playPause: $('.btn-play-pause'),
     queueList: $('.queue-list'),
     queueCount: $('.queue-count'),
+    artImage: $('.artwork-image'),
     artInitial: $('.artwork-initial'),
     artTitle: $('.artwork-title'),
     message: $('.message'),
+    libList: $('.library-list'),
+    libEmpty: $('.library-empty'),
+    libHeader: $('.library-header'),
+    libHeading: $('.library-heading'),
+    libActions: $('.library-actions'),
+    search: $('.library-search'),
+    sort: $('.library-sort'),
+    scanText: $('.scan-text'),
+    scanCancel: $('[data-action="scan-cancel"]'),
+    scanStart: $('[data-action="scan"]'),
+    sheet: $('.sheet'),
+    sheetTitle: $('.sheet-title'),
+    sheetBody: $('.sheet-body'),
   };
 
   const STATUS_TEXT = {
@@ -29,24 +45,83 @@
     ended: 'Konec fronty', error: 'Chyba',
   };
 
-  let last = null;
-  let queue = [];
-  let messageTimer = 0;
+  // ----------------------------------------------------------------- pomocníci
+
+  function h(tag, cls, text) {
+    const n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text != null) n.textContent = text;
+    return n;
+  }
+
+  function button(cls, action, label, data = {}) {
+    const b = h('button', cls, label);
+    b.type = 'button';
+    b.dataset.action = action;
+    for (const [k, v] of Object.entries(data)) b.dataset[k] = String(v);
+    return b;
+  }
 
   function fmtTime(ms) {
     if (!(ms >= 0)) return '--:--';
     const s = Math.floor(ms / 1000);
-    const h = Math.floor(s / 3600);
+    const hh = Math.floor(s / 3600);
     const m = Math.floor((s % 3600) / 60);
     const sec = String(s % 60).padStart(2, '0');
-    return h ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`;
+    return hh ? `${hh}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`;
   }
 
   function hueOf(text) {
-    let h = 0;
-    for (const ch of text) h = (h * 31 + ch.codePointAt(0)) % 360;
-    return h;
+    let x = 0;
+    for (const ch of text) x = (x * 31 + ch.codePointAt(0)) % 360;
+    return x;
   }
+
+  function initialOf(text) {
+    return ((text || '').match(/\p{L}/u) || ['♪'])[0].toUpperCase();
+  }
+
+  function plural(n, one, few, many) {
+    return n === 1 ? one : (n >= 2 && n <= 4 ? few : many);
+  }
+
+  // Obal: náhled, pokud existuje, jinak typografická karta (nikdy rozbitý obrázek).
+  function thumb(albumId, cover, title) {
+    if (albumId && cover > 0) {
+      const img = h('img', 'lib-thumb');
+      img.alt = '';
+      img.loading = 'lazy';
+      img.decoding = 'async';
+      img.src = `/covers/${albumId}-s.jpg?v=${cover}`;
+      img.addEventListener('error', () => img.replaceWith(card(title)), { once: true });
+      return img;
+    }
+    return card(title);
+  }
+
+  function card(title) {
+    const c = h('span', 'lib-thumb lib-thumb-card', initialOf(title));
+    c.setAttribute('aria-hidden', 'true');
+    c.style.setProperty('--art-hue', String(hueOf(title || 'x')));
+    return c;
+  }
+
+  // ---------------------------------------------------------- volání knihovny
+
+  let reqSeq = 0;
+  const pending = new Map();
+  function lib(method, args = {}) {
+    const reqId = ++reqSeq;
+    return new Promise((resolve, reject) => {
+      pending.set(reqId, { resolve, reject });
+      send({ cmd: 'lib', method, args, reqId });
+    });
+  }
+
+  // ------------------------------------------------------------------ přehrávač
+
+  let last = null;
+  let messageTimer = 0;
 
   function renderPosition(positionMs, durationMs) {
     el.elapsed.textContent = fmtTime(positionMs);
@@ -57,23 +132,11 @@
   }
 
   function renderQueue(titles) {
-    queue = titles;
     el.queueList.replaceChildren(...titles.map((title, i) => {
-      const li = document.createElement('li');
-      li.className = 'queue-item';
+      const li = h('li', 'queue-item');
       li.dataset.index = String(i);
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'queue-button';
-      btn.dataset.action = 'play-index';
-      btn.dataset.index = String(i);
-      const num = document.createElement('span');
-      num.className = 'queue-number';
-      num.textContent = String(i + 1).padStart(2, '0');
-      const name = document.createElement('span');
-      name.className = 'queue-title';
-      name.textContent = title; // textContent: názvy souborů nikdy jako HTML
-      btn.append(num, name);
+      const btn = button('queue-button', 'play-index', null, { index: i });
+      btn.append(h('span', 'queue-number', String(i + 1).padStart(2, '0')), h('span', 'queue-title', title));
       li.append(btn);
       return li;
     }));
@@ -90,8 +153,9 @@
     el.playPause.setAttribute('aria-pressed', String(playing));
 
     el.status.textContent = s.error ? `${STATUS_TEXT[s.status] || ''} – ${s.error}` : (STATUS_TEXT[s.status] || '');
-    const title = s.title || (s.count ? '' : 'Vyber složku s hudbou');
+    const title = s.title || (s.count ? '' : 'Vyber hudbu v knihovně');
     el.title.textContent = title;
+    el.artist.textContent = [s.artist, s.album].filter(Boolean).join(' — ');
     el.position.textContent = s.count ? `${s.index + 1}/${s.count}` : '';
     const parts = [];
     if (s.format) parts.push(s.format);
@@ -100,24 +164,46 @@
     el.format.textContent = parts.join(' · ');
     el.queueCount.textContent = s.count ? String(s.count) : '';
 
-    // První písmeno názvu (čísla stop na začátku souboru přeskočí).
-    el.artInitial.textContent = (title.match(/\p{L}/u) || ['♪'])[0].toUpperCase();
+    el.artInitial.textContent = initialOf(title);
     el.artTitle.textContent = title;
     player.style.setProperty('--art-hue', String(hueOf(title || 'x')));
+    if (s.cover) {
+      if (el.artImage.getAttribute('src') !== s.cover) el.artImage.src = s.cover;
+      el.artImage.hidden = false;
+      player.dataset.cover = 'true';
+    } else {
+      el.artImage.hidden = true;
+      el.artImage.removeAttribute('src');
+      player.dataset.cover = 'false';
+    }
 
     if (!last || last.index !== s.index || Array.isArray(s.queue)) {
       for (const li of el.queueList.children) {
         if (Number(li.dataset.index) === s.index) {
           li.setAttribute('aria-current', 'true');
-          li.scrollIntoView({ block: 'nearest' });
+          // Posunout jen samotný seznam (má-li vlastní posuvník), nikdy celou stránku –
+          // ve skinech bez posuvníku fronty by jinak odjel obal a ovládání.
+          const list = el.queueList;
+          if (list.scrollHeight > list.clientHeight + 1) {
+            const top = li.offsetTop - list.offsetTop;
+            if (top < list.scrollTop || top + li.offsetHeight > list.scrollTop + list.clientHeight) {
+              list.scrollTop = Math.max(0, top - list.clientHeight / 2);
+            }
+          }
         } else {
           li.removeAttribute('aria-current');
         }
       }
     }
     renderPosition(s.positionMs, s.durationMs);
+    if (!last && !s.count) setView('library'); // prázdná fronta → rovnou knihovna
     last = s;
   }
+
+  el.artImage.addEventListener('error', () => {
+    el.artImage.hidden = true;
+    player.dataset.cover = 'false';
+  });
 
   function showMessage(text) {
     el.message.textContent = text;
@@ -159,15 +245,475 @@
     document.head.append(link);
   }
 
-  document.addEventListener('click', (e) => {
+  // ------------------------------------------------------------------- pohledy
+
+  function setView(view) {
+    player.dataset.view = view;
+    for (const b of document.querySelectorAll('.view-button')) {
+      b.setAttribute('aria-pressed', String(b.dataset.view === view));
+    }
+    if (view === 'library' && !libStarted) openTab(currentTab);
+  }
+
+  // ------------------------------------------------------------------ knihovna
+
+  const SORTS = {
+    tracks: [['title', 'Název'], ['artist', 'Interpret'], ['album', 'Album'], ['added', 'Nově přidané'], ['duration', 'Délka']],
+    albums: [['title', 'Název'], ['artist', 'Interpret'], ['year', 'Rok']],
+  };
+  const sortChoice = { tracks: 'title', albums: 'title' };
+  let currentTab = 'tracks';
+  let libStarted = false;
+  let stack = []; // stránky; poslední je zobrazená
+  let renderToken = 0;
+  let perfFirstSent = false;
+  let playlistsCache = [];
+
+  /** Stránka: { kind, title, args, searchable, actions } */
+  function openTab(tab) {
+    libStarted = true;
+    currentTab = tab;
+    for (const t of document.querySelectorAll('.library-tab')) {
+      t.setAttribute('aria-selected', String(t.dataset.tab === tab));
+    }
+    player.dataset.tab = tab;
+    stack = [{ kind: tab, title: '', root: true }];
+    el.search.value = '';
+    loadPage();
+  }
+
+  function push(page) {
+    stack.push(page);
+    loadPage();
+  }
+
+  function back() {
+    if (stack.length > 1) {
+      stack.pop();
+      loadPage();
+    }
+  }
+
+  function setupToolbar(page) {
+    const searchable = page.root && ['tracks', 'albums', 'artists'].includes(page.kind);
+    el.search.hidden = !searchable;
+    const sorts = page.root ? SORTS[page.kind] : null;
+    el.sort.hidden = !sorts;
+    if (sorts) {
+      el.sort.replaceChildren(...sorts.map(([v, label]) => {
+        const o = h('option', null, label);
+        o.value = v;
+        return o;
+      }));
+      el.sort.value = sortChoice[page.kind];
+    }
+    el.libHeader.hidden = page.root;
+    el.libHeading.textContent = page.title || '';
+    el.libActions.replaceChildren(...(page.actions || []));
+  }
+
+  async function loadPage(perfName) {
+    const page = stack[stack.length - 1];
+    const token = ++renderToken;
+    setupToolbar(page);
+    const t0 = performance.now();
+    const q = el.search.hidden ? '' : el.search.value;
+    let rows = [];
+    try {
+      switch (page.kind) {
+        case 'tracks':
+          rows = trackRows(await lib('tracks', { q, sort: sortChoice.tracks }), {});
+          break;
+        case 'albums':
+          rows = (await lib('albums', { q, sort: sortChoice.albums })).map(albumRow);
+          break;
+        case 'artists':
+          rows = (await lib('artists', { q })).map(artistRow);
+          break;
+        case 'album':
+          rows = trackRows(await lib('album_tracks', { id: page.id }), { numbered: true });
+          break;
+        case 'artist':
+          rows = trackRows(await lib('artist_tracks', { id: page.id }), {});
+          break;
+        case 'folders': {
+          const roots = await lib('roots');
+          rows = roots.map(rootRow);
+          if (!roots.length) emptyText = 'Žádná složka. Přidej ji tlačítkem „Přidat složku“.';
+          break;
+        }
+        case 'folder': {
+          const data = await lib('folders', { rootId: page.rootId, path: page.path });
+          rows = data.folders.map((f) => folderRow(page.rootId, f)).concat(trackRows(data.tracks, {}));
+          break;
+        }
+        case 'playlists': {
+          playlistsCache = await lib('playlists');
+          rows = [newPlaylistRow()].concat(playlistsCache.map(playlistRow));
+          break;
+        }
+        case 'playlist': {
+          const data = await lib('playlist_items', { id: page.id });
+          page.title = data.name;
+          el.libHeading.textContent = data.name;
+          rows = playlistItemRows(data.items);
+          break;
+        }
+      }
+    } catch (e) {
+      if (token !== renderToken) return;
+      el.libList.replaceChildren();
+      el.libEmpty.hidden = false;
+      el.libEmpty.textContent = `Knihovnu nelze načíst: ${e}`;
+      return;
+    }
+    if (token !== renderToken) return; // mezitím přišel novější požadavek
+    const tQuery = performance.now();
+    renderRows(rows, token, () => {
+      const tDone = performance.now();
+      if (!perfFirstSent && page.root) {
+        perfFirstSent = true;
+        send({ cmd: 'perf', name: 'first-list', ms: Math.round(tDone), rows: rows.length });
+      }
+      if (perfName) {
+        send({ cmd: 'perf', name: perfName, ms: Math.round(tDone - t0), rows: rows.length, query: Math.round(tQuery - t0) });
+      }
+    });
+    el.libEmpty.hidden = rows.length > 0;
+    if (!rows.length) {
+      el.libEmpty.textContent = emptyText || (q ? `Nic neodpovídá „${q}“.` : 'Knihovna je prázdná. Přidej složku s hudbou.');
+    }
+    emptyText = '';
+  }
+  let emptyText = '';
+
+  // Dlouhé seznamy se vykreslují po dávkách, aby byl první úsek hned použitelný.
+  function renderRows(rows, token, done) {
+    el.libList.replaceChildren();
+    let i = 0;
+    const CHUNK = 250;
+    let first = true;
+    const step = () => {
+      if (token !== renderToken) return;
+      const frag = document.createDocumentFragment();
+      for (const end = Math.min(rows.length, i + CHUNK); i < end; i++) frag.append(rows[i]);
+      el.libList.append(frag);
+      if (first) {
+        first = false;
+        done();
+      }
+      if (i < rows.length) setTimeout(step, 0);
+    };
+    step();
+  }
+
+  // --- řádky ---
+
+  /** Řádky skladeb; klepnutí přehraje celý tento seznam od dané skladby. */
+  function trackRows(tracks, opts) {
+    const ids = tracks.map((t) => t.id);
+    return tracks.map((t, i) => trackRow(t, i, ids, opts));
+  }
+
+  function trackRow(t, i, contextIds, opts) {
+    const li = h('li', 'lib-row lib-track');
+    li.dataset.kind = 'track';
+    if (!t.available) li.dataset.unavailable = 'true';
+    const main = button('lib-main', 'lib-play', null);
+    main.lib = { ids: contextIds, index: i };
+    if (opts.numbered) {
+      main.append(h('span', 'lib-number', t.trackNo ? String(t.trackNo).padStart(2, '0') : '··'));
+    } else {
+      main.append(thumb(t.albumId, t.cover, t.album || t.title));
+    }
+    const text = h('span', 'lib-text');
+    text.append(h('span', 'lib-title', t.title));
+    const sub = [t.artist, opts.numbered ? null : t.album].filter(Boolean).join(' · ');
+    text.append(h('span', 'lib-sub', t.available ? (sub || t.format) : 'Nedostupné – soubor nebyl nalezen'));
+    main.append(text, h('span', 'lib-meta', t.durationMs ? fmtTime(t.durationMs) : ''));
+    main.setAttribute('aria-label', [t.title, t.artist, t.durationMs ? fmtTime(t.durationMs) : ''].filter(Boolean).join(', '));
+    const more = button('lib-more', 'lib-more', '⋯');
+    more.setAttribute('aria-label', `Další akce: ${t.title}`);
+    more.lib = { track: t };
+    li.append(main, more);
+    if (opts.item) {
+      const up = button('lib-move lib-up', 'pl-move', '▲');
+      up.setAttribute('aria-label', `Posunout výš: ${t.title}`);
+      up.lib = { itemId: t.itemId, to: t.position - 1 };
+      up.disabled = t.position === 0;
+      const down = button('lib-move lib-down', 'pl-move', '▼');
+      down.setAttribute('aria-label', `Posunout níž: ${t.title}`);
+      down.lib = { itemId: t.itemId, to: t.position + 1 };
+      down.disabled = opts.last;
+      const rm = button('lib-remove', 'pl-remove', '✕');
+      rm.setAttribute('aria-label', `Odebrat z playlistu: ${t.title}`);
+      rm.lib = { itemId: t.itemId };
+      li.append(up, down, rm);
+    }
+    return li;
+  }
+
+  function playlistItemRows(items) {
+    const ids = items.map((t) => t.id);
+    return items.map((t, i) => trackRow(t, i, ids, { item: true, last: i === items.length - 1 }));
+  }
+
+  function albumRow(a) {
+    const li = h('li', 'lib-row lib-album');
+    li.dataset.kind = 'album';
+    const main = button('lib-main', 'lib-open');
+    main.lib = { page: { kind: 'album', id: a.id, title: a.title } };
+    const text = h('span', 'lib-text');
+    text.append(h('span', 'lib-title', a.title));
+    text.append(h('span', 'lib-sub', [a.artist, a.year].filter(Boolean).join(' · ')));
+    main.append(thumb(a.id, a.cover, a.title), text,
+      h('span', 'lib-meta', `${a.trackCount} ${plural(a.trackCount, 'skladba', 'skladby', 'skladeb')}`));
+    li.append(main);
+    return li;
+  }
+
+  function artistRow(a) {
+    const li = h('li', 'lib-row lib-artist');
+    li.dataset.kind = 'artist';
+    const main = button('lib-main', 'lib-open');
+    main.lib = { page: { kind: 'artist', id: a.id, title: a.name } };
+    const text = h('span', 'lib-text');
+    text.append(h('span', 'lib-title', a.name));
+    text.append(h('span', 'lib-sub', `${a.albumCount} ${plural(a.albumCount, 'album', 'alba', 'alb')}`));
+    main.append(card(a.name), text, h('span', 'lib-meta', `${a.trackCount} ${plural(a.trackCount, 'skladba', 'skladby', 'skladeb')}`));
+    li.append(main);
+    return li;
+  }
+
+  function rootRow(r) {
+    const li = h('li', 'lib-row lib-folder lib-root');
+    li.dataset.kind = 'root';
+    const main = button('lib-main', 'lib-open');
+    main.lib = { page: { kind: 'folder', rootId: r.id, path: '', title: r.name } };
+    const text = h('span', 'lib-text');
+    text.append(h('span', 'lib-title', `📁 ${r.name}`));
+    const when = r.lastScanAt ? new Date(r.lastScanAt).toLocaleString('cs-CZ') : 'zatím neskenováno';
+    text.append(h('span', 'lib-sub', `${r.trackCount} ${plural(r.trackCount, 'skladba', 'skladby', 'skladeb')} · ${when}${r.lastScanOk === false ? ' · sken nedokončen' : ''}`));
+    main.append(text);
+    const rm = button('lib-remove', 'root-remove', '✕');
+    rm.setAttribute('aria-label', `Odebrat složku ${r.name} z knihovny`);
+    rm.lib = { id: r.id, name: r.name };
+    li.append(main, rm);
+    return li;
+  }
+
+  function folderRow(rootId, f) {
+    const li = h('li', 'lib-row lib-folder');
+    li.dataset.kind = 'folder';
+    const main = button('lib-main', 'lib-open');
+    main.lib = { page: { kind: 'folder', rootId, path: f.path, title: f.name } };
+    const text = h('span', 'lib-text');
+    text.append(h('span', 'lib-title', `📁 ${f.name}`));
+    main.append(text, h('span', 'lib-meta', String(f.trackCount)));
+    li.append(main);
+    return li;
+  }
+
+  function newPlaylistRow() {
+    const li = h('li', 'lib-row lib-new');
+    li.append(button('lib-main', 'pl-new', '＋ Nový playlist'));
+    return li;
+  }
+
+  function playlistRow(p) {
+    const li = h('li', 'lib-row lib-playlist');
+    li.dataset.kind = 'playlist';
+    const main = button('lib-main', 'lib-open');
+    main.lib = { page: { kind: 'playlist', id: p.id, title: p.name } };
+    const text = h('span', 'lib-text');
+    text.append(h('span', 'lib-title', p.name));
+    const missing = p.itemCount - p.availableCount;
+    text.append(h('span', 'lib-sub', `${p.itemCount} ${plural(p.itemCount, 'položka', 'položky', 'položek')}${missing ? ` · ${missing} nedostupných` : ''}`));
+    main.append(card(p.name), text);
+    li.append(main);
+    return li;
+  }
+
+  function pageActions(page) {
+    const acts = [];
+    if (['album', 'artist', 'folder', 'playlist'].includes(page.kind)) {
+      acts.push(button('btn btn-small', 'lib-play-all', 'Přehrát vše'));
+    }
+    if (page.kind === 'playlist') {
+      const r = button('btn btn-small', 'pl-rename', 'Přejmenovat');
+      r.lib = { id: page.id };
+      const d = button('btn btn-small', 'pl-delete', 'Smazat');
+      d.lib = { id: page.id };
+      acts.push(r, d);
+    }
+    return acts;
+  }
+
+  // --- panel akcí (sheet) ---
+
+  function openSheet(title, nodes) {
+    el.sheetTitle.textContent = title;
+    el.sheetBody.replaceChildren(...nodes);
+    el.sheet.hidden = false;
+    player.dataset.sheet = 'open';
+    const focus = el.sheetBody.querySelector('input, button');
+    if (focus) focus.focus();
+  }
+
+  function closeSheet() {
+    el.sheet.hidden = true;
+    delete player.dataset.sheet;
+  }
+
+  function nameForm(label, value, onOk) {
+    const form = h('form', 'sheet-form');
+    const input = h('input', 'sheet-input');
+    input.type = 'text';
+    input.maxLength = 100;
+    input.value = value || '';
+    input.setAttribute('aria-label', label);
+    input.placeholder = label;
+    const ok = h('button', 'btn sheet-ok', 'Uložit');
+    ok.type = 'submit';
+    form.append(input, ok);
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const v = input.value.trim();
+      if (v) onOk(v);
+    });
+    return form;
+  }
+
+  async function trackSheet(t) {
+    const lists = await lib('playlists');
+    const nodes = [h('p', 'sheet-text', 'Přidat do playlistu:')];
+    for (const p of lists) {
+      const b = button('btn sheet-option', 'pl-add', p.name);
+      b.lib = { playlistId: p.id, trackId: t.id, name: p.name };
+      nodes.push(b);
+    }
+    nodes.push(nameForm('Nový playlist', '', async (name) => {
+      try {
+        const { id } = await lib('playlist_create', { name });
+        await lib('playlist_add', { id, trackIds: [t.id] });
+        closeSheet();
+        showMessage(`Přidáno do nového playlistu „${name}“`);
+      } catch (e) { showMessage(String(e)); }
+    }));
+    openSheet(t.title, nodes);
+  }
+
+  // ------------------------------------------------------------------- události
+
+  document.addEventListener('click', async (e) => {
     const btn = e.target.closest('[data-action]');
-    if (!btn) return;
-    const action = btn.dataset.action;
-    if (action === 'play-index') send({ cmd: action, index: Number(btn.dataset.index) });
-    else send({ cmd: action });
+    if (!btn) {
+      if (e.target === el.sheet) closeSheet();
+      return;
+    }
+    const a = btn.dataset.action;
+    const d = btn.lib || {};
+    const page = stack[stack.length - 1];
+    try {
+      switch (a) {
+        case 'play-index': send({ cmd: a, index: Number(btn.dataset.index) }); break;
+        case 'view': setView(btn.dataset.view); break;
+        case 'tab': openTab(btn.dataset.tab); break;
+        case 'lib-back': back(); break;
+        case 'lib-open': push({ ...d.page, actions: pageActions(d.page) }); break;
+        case 'lib-play': send({ cmd: 'play-tracks', ids: d.ids, index: d.index }); break;
+        case 'lib-play-all': {
+          const first = el.libList.querySelector('.lib-track .lib-main');
+          if (first && first.lib) send({ cmd: 'play-tracks', ids: first.lib.ids, index: 0 });
+          break;
+        }
+        case 'lib-more': await trackSheet(d.track); break;
+        case 'pl-add':
+          await lib('playlist_add', { id: d.playlistId, trackIds: [d.trackId] });
+          closeSheet();
+          showMessage(`Přidáno do „${d.name}“`);
+          break;
+        case 'pl-new':
+          openSheet('Nový playlist', [nameForm('Název playlistu', '', async (name) => {
+            try {
+              await lib('playlist_create', { name });
+              closeSheet();
+              loadPage();
+            } catch (err) { showMessage(String(err)); }
+          })]);
+          break;
+        case 'pl-rename':
+          openSheet('Přejmenovat playlist', [nameForm('Název playlistu', page.title, async (name) => {
+            try {
+              await lib('playlist_rename', { id: d.id, name });
+              page.title = name;
+              closeSheet();
+              loadPage();
+            } catch (err) { showMessage(String(err)); }
+          })]);
+          break;
+        case 'pl-delete': {
+          const yes = button('btn sheet-option sheet-danger', 'pl-delete-yes', `Smazat „${page.title}“`);
+          yes.lib = { id: d.id };
+          openSheet('Smazat playlist?', [h('p', 'sheet-text', 'Smaže se jen playlist, skladby zůstanou v knihovně.'), yes]);
+          break;
+        }
+        case 'pl-delete-yes':
+          await lib('playlist_delete', { id: d.id });
+          closeSheet();
+          back();
+          break;
+        case 'pl-move':
+          await lib('playlist_move_item', { itemId: d.itemId, to: d.to });
+          await loadPage();
+          break;
+        case 'pl-remove':
+          await lib('playlist_remove_item', { itemId: d.itemId });
+          await loadPage();
+          break;
+        case 'root-remove': send({ cmd: 'root-remove', id: d.id, name: d.name }); break;
+        case 'sheet-close': closeSheet(); break;
+        default: send({ cmd: a }); // play-pause, next, prev, pick-folder, scan, scan-cancel
+      }
+    } catch (err) {
+      showMessage(String(err));
+    }
   });
 
+  let searchTimer = 0;
+  el.search.addEventListener('input', () => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => loadPage('search'), 150);
+  });
+  el.sort.addEventListener('change', () => {
+    const page = stack[stack.length - 1];
+    sortChoice[page.kind] = el.sort.value;
+    loadPage('sort');
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !el.sheet.hidden) closeSheet();
+  });
+
+  let refreshTimer = 0;
+  function renderScan(m) {
+    player.dataset.scanning = String(!!m.running);
+    el.scanCancel.hidden = !m.running;
+    el.scanStart.hidden = !!m.running;
+    if (m.running) {
+      el.scanText.textContent = `${m.phase} · ${m.root} · ${m.found} skladeb` + (m.failed ? ` · ${m.failed} chyb` : '');
+    } else {
+      el.scanText.textContent = m.message || '';
+    }
+  }
+
   window.osp = {
+    /** Systémové „Zpět“: vrací true, pokud ho UI zpracovalo (jinak se aplikace zavře). */
+    back() {
+      if (!el.sheet.hidden) { closeSheet(); return true; }
+      if (player.dataset.view === 'library' && stack.length > 1) { back(); return true; }
+      if (player.dataset.view === 'library' && last && last.count) { setView('player'); return true; }
+      return false;
+    },
     receive(json) {
       let m;
       try { m = JSON.parse(json); } catch { return; }
@@ -176,10 +722,25 @@
         case 'position': renderPosition(m.positionMs, m.durationMs); break;
         case 'skin': applySkin(m.id, m.href); break;
         case 'message': showMessage(m.text); break;
+        case 'scan': renderScan(m); break;
+        case 'library-changed':
+          if (libStarted && el.sheet.hidden) {
+            clearTimeout(refreshTimer);
+            refreshTimer = setTimeout(() => loadPage(), 400);
+          }
+          break;
+        case 'lib-result': {
+          const p = pending.get(m.reqId);
+          if (!p) break;
+          pending.delete(m.reqId);
+          if (m.ok) p.resolve(m.data); else p.reject(m.error);
+          break;
+        }
       }
     },
   };
 
+  player.dataset.view = 'player';
   // Po (znovu)vytvoření stránky si UI jen vyžádá aktuální stav – nic neotevírá.
   send({ cmd: 'ready' });
 })();

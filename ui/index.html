@@ -15,6 +15,7 @@
 
     <section class="artwork" aria-hidden="true">
       <div class="artwork-card">
+        <img class="artwork-image" alt="" hidden>
         <span class="artwork-initial"></span>
         <span class="artwork-title"></span>
       </div>
@@ -23,6 +24,7 @@
     <section class="display" aria-label="Displej">
       <div class="display-status" aria-live="polite"></div>
       <div class="display-title"><span class="display-title-text"></span></div>
+      <div class="display-artist"></div>
       <div class="display-meta">
         <span class="display-position"></span>
         <span class="display-format"></span>
@@ -53,10 +55,44 @@
       <button type="button" class="btn btn-next" data-action="next" aria-label="Další skladba">
         <span class="icon" aria-hidden="true">⏭</span><span class="label">Další</span>
       </button>
-      <button type="button" class="btn btn-folder" data-action="pick-folder" aria-label="Vybrat složku s hudbou">
+      <button type="button" class="btn btn-folder" data-action="pick-folder" aria-label="Přidat složku s hudbou">
         <span class="icon" aria-hidden="true">⏏</span><span class="label">Složka</span>
       </button>
     </nav>
+
+    <nav class="views" aria-label="Zobrazení">
+      <button type="button" class="view-button" data-action="view" data-view="player" aria-pressed="true">Přehrávač</button>
+      <button type="button" class="view-button" data-action="view" data-view="library" aria-pressed="false">Knihovna</button>
+    </nav>
+
+    <section class="library" aria-label="Knihovna">
+      <div class="library-tabs" role="tablist" aria-label="Části knihovny">
+        <button type="button" role="tab" class="library-tab" data-action="tab" data-tab="tracks" aria-selected="true">Skladby</button>
+        <button type="button" role="tab" class="library-tab" data-action="tab" data-tab="albums" aria-selected="false">Alba</button>
+        <button type="button" role="tab" class="library-tab" data-action="tab" data-tab="artists" aria-selected="false">Interpreti</button>
+        <button type="button" role="tab" class="library-tab" data-action="tab" data-tab="folders" aria-selected="false">Složky</button>
+        <button type="button" role="tab" class="library-tab" data-action="tab" data-tab="playlists" aria-selected="false">Playlisty</button>
+      </div>
+      <div class="library-toolbar">
+        <input class="library-search" type="search" placeholder="Hledat…" aria-label="Hledat v knihovně" autocomplete="off" spellcheck="false">
+        <select class="library-sort" aria-label="Řazení"></select>
+      </div>
+      <div class="library-header" hidden>
+        <button type="button" class="btn library-back" data-action="lib-back" aria-label="Zpět">‹</button>
+        <span class="library-heading"></span>
+        <span class="library-actions"></span>
+      </div>
+      <ul class="library-list"></ul>
+      <p class="library-empty" hidden></p>
+      <div class="scan-status" aria-live="polite">
+        <span class="scan-text"></span>
+        <span class="scan-buttons">
+          <button type="button" class="btn btn-small" data-action="scan">Přeskenovat</button>
+          <button type="button" class="btn btn-small" data-action="scan-cancel" hidden>Zrušit sken</button>
+          <button type="button" class="btn btn-small" data-action="pick-folder">Přidat složku</button>
+        </span>
+      </div>
+    </section>
 
     <section class="queue" aria-label="Fronta skladeb">
       <div class="queue-header">
@@ -65,10 +101,18 @@
       </div>
       <ol class="queue-list"></ol>
       <div class="queue-empty">
-        <p>Zatím tu není žádná hudba.</p>
-        <button type="button" class="btn btn-folder-empty" data-action="pick-folder">Vybrat složku s MP3 / FLAC</button>
+        <p>Fronta je prázdná.</p>
+        <button type="button" class="btn btn-folder-empty" data-action="view" data-view="library">Vybrat hudbu v knihovně</button>
       </div>
     </section>
+
+    <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" hidden>
+      <div class="sheet-panel">
+        <h2 class="sheet-title" id="sheet-title"></h2>
+        <div class="sheet-body"></div>
+        <button type="button" class="btn sheet-close" data-action="sheet-close">Zavřít</button>
+      </div>
+    </div>
 
     <div class="message" role="status" aria-live="polite" hidden></div>
   </main>
