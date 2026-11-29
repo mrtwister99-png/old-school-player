@@ -1,0 +1,180 @@
+/* Deck – kazetový magnetofon.
+ * Zkouší hranice veřejného kontraktu v1: ovládání přesunuté do svislého sloupce kláves vpravo,
+ * obal jako štítek kazety mezi dvěma cívkami (pseudo-elementy), cívky se točí jen při hraní,
+ * vlastní obrázek (metal.png přes url, s blend-mode), pohledy Knihovna/Text ve „šuplíku“.
+ * Používá jen veřejné části, stavy a proměnné z docs/SKINS.md – nic, co komunitní skin nesmí. */
+
+html, body { background: #2a2c2e; }
+body { font-family: "Roboto Condensed", "Arial Narrow", system-ui, sans-serif; color: #e9e6df; }
+
+.player {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 92px;
+  grid-template-areas:
+    "display   transport"
+    "artwork   transport"
+    "timeline  transport"
+    "modes     transport"
+    "views     views"
+    "main      main";
+  grid-template-rows: auto auto auto auto auto 1fr;
+  gap: 10px 12px;
+  height: 100%;
+  padding: 12px;
+  background: url(metal.png) center / 256px repeat, linear-gradient(#d7d4cc, #a9a59b);
+  background-blend-mode: multiply;
+  color: #1c1b19;
+}
+
+/* --- VFD displej ------------------------------------------------------- */
+.display {
+  grid-area: display;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: "title time" "artist artist" "meta status";
+  gap: 2px 10px;
+  padding: 10px 12px;
+  background: #001a14;
+  color: #7fffd4;
+  border-radius: 6px;
+  box-shadow: inset 0 2px 10px #000, 0 1px 0 #fff8;
+  font-family: "Roboto Mono", monospace;
+  text-shadow: 0 0 6px #7fffd480;
+}
+.display-title { grid-area: title; font-size: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.display-artist { grid-area: artist; font-size: 11px; opacity: .8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.display-time { grid-area: time; font-size: 17px; font-variant-numeric: tabular-nums; }
+.time-separator, .time-total { opacity: .55; font-size: 12px; }
+.display-meta { grid-area: meta; display: flex; gap: 10px; font-size: 10px; opacity: .7; }
+.display-status { grid-area: status; font-size: 10px; text-transform: uppercase; justify-self: end; opacity: .8; }
+
+/* --- kazeta: štítek s obalem a dvě cívky ------------------------------- */
+.artwork { grid-area: artwork; position: relative; padding: 0 8px; }
+.artwork::before, .artwork::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  width: 26%;
+  aspect-ratio: 1;
+  translate: 0 -50%;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle, #2a2c2e 0 18%, transparent 19%),
+    repeating-conic-gradient(#efece4 0 20deg, #8d897f 20deg 40deg);
+  box-shadow: 0 0 0 5px #3b3a36, 0 0 0 7px #8d897f;
+  z-index: 1;
+}
+.artwork::before { left: 2%; }
+.artwork::after { right: 2%; }
+.player[data-state="playing"] .artwork::before,
+.player[data-state="playing"] .artwork::after { animation: deck-reel 2.4s linear infinite; }
+@keyframes deck-reel { to { rotate: 360deg; } }
+.artwork-card {
+  margin: 0 auto;
+  width: 42%;
+  aspect-ratio: 1;
+  border-radius: 4px;
+  background: hsl(var(--art-hue, 30) 40% 75%);
+  color: #1c1b19;
+  box-shadow: 0 4px 12px #0006;
+}
+.artwork-initial { font: 700 44px Georgia, serif; }
+.artwork-title { display: none; }
+.player[data-cover="true"] .artwork-initial { visibility: hidden; }
+
+/* --- počítadlo pásku ------------------------------------------------------ */
+.timeline { grid-area: timeline; padding: 4px 0; }
+.timeline-bar {
+  height: 14px;
+  border-radius: 7px;
+  background: #3b3a36;
+  box-shadow: inset 0 2px 4px #000a;
+}
+.timeline-fill {
+  border-radius: 7px;
+  background: linear-gradient(#ffd27f, #c98a1b);
+}
+
+/* --- svislý sloupec kláves (přesunuté ovládání) -------------------------- */
+.transport {
+  grid-area: transport;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.transport .btn {
+  flex: 1;
+  min-height: 56px;
+  border: 0;
+  border-radius: 4px 4px 10px 10px;
+  background: linear-gradient(#f4f2ec, #c9c5bb);
+  box-shadow: 0 5px 0 #6c695f, 0 6px 8px #0006;
+  color: #1c1b19;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: .06em;
+}
+.transport .btn:active,
+.player[data-state="playing"] .btn-play-pause {
+  translate: 0 4px;
+  box-shadow: 0 1px 0 #6c695f, 0 2px 4px #0006;
+}
+.transport .btn .icon { font-size: 20px; }
+.btn-play-pause { order: -1; flex: 1.6; background: linear-gradient(#ffd27f, #c98a1b) !important; }
+.btn-folder { order: 9; flex: .6 !important; font-size: 9px; }
+
+/* --- režimy a pohledy --------------------------------------------------- */
+.modes { grid-area: modes; gap: 6px; }
+.modes .btn, .view-button {
+  border: 0;
+  border-radius: 999px;
+  padding: 6px 12px;
+  background: #3b3a36;
+  color: #e9e6df;
+  font-size: 12px;
+}
+.modes .btn[aria-pressed="true"] { background: #c98a1b; color: #1c1b19; }
+.views { grid-area: views; gap: 6px; }
+.view-button[aria-pressed="true"] { background: #1c1b19; color: #ffd27f; font-weight: normal; }
+
+/* --- šuplík: fronta, knihovna, text ------------------------------------ */
+.queue, .library, .lyrics {
+  grid-area: main;
+  min-height: 0;
+  background: #f4f0e4;
+  color: #1c1b19;
+  border-radius: 6px;
+  padding: 8px 10px;
+  box-shadow: inset 0 2px 6px #0004;
+  /* linkovaný papír kazetové kartičky */
+  background-image: linear-gradient(#f4f0e4 23px, #c9d6e8 24px);
+  background-size: 100% 24px;
+}
+.queue { display: flex; flex-direction: column; }
+.queue-list { overflow-y: auto; flex: 1; }
+.queue-heading, .queue-count { font-size: 11px; text-transform: uppercase; letter-spacing: .1em; color: #7a7466; }
+.queue-header { display: flex; justify-content: space-between; }
+.queue-button, .lib-main { font-family: "Segoe Print", "Comic Neue", cursive; font-size: 15px; padding: 2px 0; }
+.queue-item[aria-current="true"] .queue-button { color: #b0400b; font-weight: bold; }
+.queue-number { color: #a39a8c; }
+.queue-tool, .lib-more, .lib-move, .lib-remove { color: #7a7466; min-width: 32px; min-height: 32px; }
+.lib-thumb { width: 36px; height: 36px; border-radius: 3px; }
+.lib-sub, .lib-meta { color: #7a7466; opacity: 1; }
+.library-tab { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: #7a7466; }
+.library-tab[aria-selected="true"] { color: #b0400b; border-bottom-color: #b0400b; font-weight: normal; }
+.library-search, .library-sort, .sheet-input { border: 1px solid #c9c5bb; border-radius: 4px; background: #fffdf6; color: #1c1b19; }
+.btn-small { border: 0; border-radius: 4px; padding: 5px 10px; background: #3b3a36; color: #e9e6df; font-size: 12px; }
+.lyrics-line { font-family: "Segoe Print", "Comic Neue", cursive; font-size: 18px; }
+.lyrics-item[aria-current="true"] .lyrics-line { color: #b0400b; }
+.queue-empty, .library-empty, .lyrics-empty { color: #7a7466; }
+.btn-folder-empty { border: 0; border-radius: 4px; padding: 8px 12px; background: #3b3a36; color: #e9e6df; }
+
+.sheet-panel { background: #e9e6df; color: #1c1b19; border-radius: 10px 10px 0 0; }
+.sheet-option, .sheet-ok, .sheet-close { border: 0; border-radius: 6px; padding: 10px; background: #d7d4cc; text-align: left; }
+.sheet-ok { background: #c98a1b; }
+.sheet-danger { background: #b0400b; color: #fff; }
+.message { background: #1c1b19; color: #7fffd4; border-radius: 6px; z-index: 20; }

@@ -169,3 +169,13 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .audio-eq { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px 8px; }
 .audio-band { display: flex; flex-direction: column; font-size: .75em; text-align: center; }
 .audio-band input, .audio-row input[type="range"] { width: 100%; }
+
+/* ---------------------------------------------------------------- v0.3: správce skinů */
+.skin-item { display: grid; grid-template-columns: 64px minmax(0, 1fr); grid-template-areas: "pic text" "pic acts"; gap: 4px 12px; padding: 8px 0; }
+.skin-item + .skin-item { border-top: 1px solid #8884; }
+.skin-preview { grid-area: pic; width: 64px; height: 64px; object-fit: cover; }
+.skin-text { grid-area: text; display: flex; flex-direction: column; min-width: 0; }
+.skin-name { font-weight: bold; }
+.skin-meta, .skin-desc { font-size: .8em; opacity: .75; }
+.skin-actions { grid-area: acts; display: flex; gap: 6px; }
+.skin-item[data-active="true"] .skin-name::after { content: " ✓"; }

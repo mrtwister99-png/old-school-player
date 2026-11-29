@@ -7,6 +7,7 @@ pub mod decoder;
 pub mod dsp;
 pub mod library;
 pub mod lyrics;
+pub mod skin;
 
 #[cfg(target_os = "android")]
 mod jni_api;

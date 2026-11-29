@@ -2,26 +2,69 @@ package cz.osp.player.skins
 
 import android.content.Context
 import android.net.Uri
+import cz.osp.player.core.NativeCore
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.InputStream
+import java.io.OutputStream
 import java.util.UUID
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
-data class SkinEntry(val id: String, val name: String, val builtin: Boolean, val href: String)
+/** Skin odmítnutý validátorem; [code] je stabilní kód z docs/SKINS.md. */
+class SkinRejected(val code: String, message: String, val file: String? = null) :
+    Exception(if (file != null) "$file: $message" else message)
+
+data class SkinEntry(
+    val id: String,
+    val name: String,
+    val builtin: Boolean,
+    /** Cesta ke style.css ve WebView. */
+    val href: String,
+    val version: String = "",
+    val author: String? = null,
+    val description: String? = null,
+    /** Cesta k náhledu ve WebView, je-li ve skinu. */
+    val previewHref: String? = null,
+) {
+    fun toJson(active: Boolean): JSONObject = JSONObject()
+        .put("id", id).put("name", name).put("builtin", builtin).put("version", version)
+        .put("author", author ?: JSONObject.NULL).put("description", description ?: JSONObject.NULL)
+        .put("preview", previewHref ?: JSONObject.NULL).put("active", active)
+}
 
 /**
  * Vestavěné skiny leží v assets (`/assets/skins/<id>/`), importované v interním úložišti
- * (`files/skins/<id>/`, ve WebView pod `/userskins/<id>/`). Aktivní skin se uloží teprve
- * poté, co ho stránka úspěšně načetla ([confirmApplied]).
+ * (`files/skins/<id>/`, ve WebView pod `/userskins/<id>/`). Validaci dělá Rust
+ * (`player-core/src/skin.rs`) – stejný kontrakt jako nástroj `skin-check`.
+ * Aktivní skin se uloží teprve poté, co ho stránka úspěšně načetla ([confirmApplied]).
  */
 class SkinManager(context: Context) {
     private val app = context.applicationContext
     private val prefs = app.getSharedPreferences("skins", Context.MODE_PRIVATE)
     val userSkinsDir: File = File(app.filesDir, "skins").apply { mkdirs() }
 
-    val builtins = listOf(
-        SkinEntry("raster", "Raster", true, "/assets/skins/raster/style.css"),
-        SkinEntry("sleeve", "Sleeve", true, "/assets/skins/sleeve/style.css"),
-    )
+    val builtins: List<SkinEntry> = BUILTIN_IDS.mapNotNull { id ->
+        val json = runCatching { app.assets.open("skins/$id/skin.json").use { String(it.readBytes()) } }.getOrNull()
+            ?: return@mapNotNull null
+        val r = JSONObject(NativeCore.nativeSkinManifest(json, true))
+        if (!r.optBoolean("ok")) return@mapNotNull null
+        val preview = PREVIEWS.firstOrNull { p -> runCatching { app.assets.open("skins/$id/$p").close() }.isSuccess }
+        entryFrom(r.getJSONObject("manifest"), true, "/assets/skins/$id/style.css", preview?.let { "/assets/skins/$id/$it" })
+    }
     val defaultSkin get() = builtins.first()
+
+    private fun entryFrom(m: JSONObject, builtin: Boolean, href: String, preview: String?) = SkinEntry(
+        id = m.getString("id"),
+        name = m.getString("name"),
+        builtin = builtin,
+        href = href,
+        version = m.optString("version"),
+        author = m.optString("author").takeIf { !m.isNull("author") && it.isNotEmpty() },
+        description = m.optString("description").takeIf { !m.isNull("description") && it.isNotEmpty() },
+        previewHref = preview,
+    )
 
     fun list(): List<SkinEntry> = builtins + installed()
 
@@ -29,11 +72,14 @@ class SkinManager(context: Context) {
         userSkinsDir.listFiles { f -> f.isDirectory && !f.name.startsWith(".") }
             .orEmpty()
             .mapNotNull { dir ->
-                val manifest = runCatching { SkinZip.parseManifest(File(dir, "skin.json").readBytes()) }.getOrNull()
-                    ?: return@mapNotNull null
-                if (manifest.id != dir.name) return@mapNotNull null
+                val json = runCatching { File(dir, "skin.json").readText() }.getOrNull() ?: return@mapNotNull null
+                val r = JSONObject(NativeCore.nativeSkinManifest(json, false))
+                if (!r.optBoolean("ok")) return@mapNotNull null
+                val m = r.getJSONObject("manifest")
+                if (m.getString("id") != dir.name) return@mapNotNull null
                 val stamp = File(dir, "style.css").lastModified()
-                SkinEntry(manifest.id, manifest.name, false, "/userskins/${manifest.id}/style.css?v=$stamp")
+                val preview = PREVIEWS.firstOrNull { File(dir, it).isFile }
+                entryFrom(m, false, "/userskins/${dir.name}/style.css?v=$stamp", preview?.let { "/userskins/${dir.name}/$it?v=$stamp" })
             }
             .sortedBy { it.name.lowercase() }
 
@@ -52,27 +98,72 @@ class SkinManager(context: Context) {
     }
 
     /**
-     * Importuje ZIP. Nejdřív vše ověří a rozbalí do dočasné složky; funkční starou verzi
-     * stejného skinu nahradí až po úspěchu.
+     * Importuje ZIP: Rust ho ověří a rozbalí do dočasné složky; funkční starou verzi stejného
+     * skinu nahradí až po úspěchu (při chybě zůstane původní verze beze změny).
      */
     fun import(uri: Uri): SkinEntry {
-        val (manifest, files) = app.contentResolver.openInputStream(uri)?.use { SkinZip.read(it) }
-            ?: throw SkinRejected("Soubor nelze otevřít")
+        val bytes = app.contentResolver.openInputStream(uri)?.use { readLimited(it, MAX_ZIP_BYTES) }
+            ?: throw SkinRejected("not-found", "soubor nelze otevřít")
         val tmp = File(userSkinsDir, ".tmp-" + UUID.randomUUID())
-        val target = File(userSkinsDir, manifest.id)
-        val backup = File(userSkinsDir, ".old-" + manifest.id)
         try {
-            SkinZip.writeTo(tmp, files)
+            val r = JSONObject(NativeCore.nativeSkinInstall(bytes, tmp.absolutePath))
+            if (!r.optBoolean("ok")) {
+                throw SkinRejected(r.optString("code"), r.optString("message"), r.optString("file").takeIf { !r.isNull("file") && it.isNotEmpty() })
+            }
+            val id = r.getJSONObject("manifest").getString("id")
+            val target = File(userSkinsDir, id)
+            val backup = File(userSkinsDir, ".old-$id")
             backup.deleteRecursively()
-            if (target.exists() && !target.renameTo(backup)) throw SkinRejected("Starou verzi skinu nelze nahradit")
+            if (target.exists() && !target.renameTo(backup)) throw SkinRejected("io", "starou verzi skinu nelze nahradit")
             if (!tmp.renameTo(target)) {
                 backup.renameTo(target)
-                throw SkinRejected("Skin nelze uložit")
+                throw SkinRejected("io", "skin nelze uložit")
             }
             backup.deleteRecursively()
+            return find(id) ?: throw SkinRejected("io", "skin se po uložení nepodařilo načíst")
         } finally {
             tmp.deleteRecursively()
         }
-        return find(manifest.id) ?: throw SkinRejected("Skin se po uložení nepodařilo načíst")
+    }
+
+    /** Smaže importovaný skin. Byl-li aktivní, vrátí výchozí. Vestavěné smazat nejde. */
+    fun delete(id: String): Boolean {
+        if (builtins.any { it.id == id }) return false
+        val dir = File(userSkinsDir, id)
+        if (!dir.canonicalPath.startsWith(userSkinsDir.canonicalPath + File.separator)) return false
+        val wasActive = prefs.getString("active", null) == id
+        val ok = dir.deleteRecursively()
+        if (wasActive) resetToDefault()
+        return ok
+    }
+
+    /** Zapíše vzorový skin (assets/skins/starter) jako ZIP. */
+    fun exportStarter(out: OutputStream) {
+        ZipOutputStream(out).use { zip ->
+            for (name in app.assets.list("skins/starter").orEmpty().sorted()) {
+                zip.putNextEntry(ZipEntry(name))
+                app.assets.open("skins/starter/$name").use { it.copyTo(zip) }
+                zip.closeEntry()
+            }
+        }
+    }
+
+    private fun readLimited(s: InputStream, max: Int): ByteArray {
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(64 * 1024)
+        while (true) {
+            val n = s.read(buf)
+            if (n < 0) break
+            if (out.size() + n > max) throw SkinRejected("too-large", "archiv je větší než ${max / 1024 / 1024} MB")
+            out.write(buf, 0, n)
+        }
+        return out.toByteArray()
+    }
+
+    companion object {
+        /** Pořadí = pořadí v nabídce; první je výchozí. */
+        val BUILTIN_IDS = listOf("raster", "sleeve", "deck")
+        private val PREVIEWS = listOf("preview.png", "preview.jpg", "preview.webp")
+        private const val MAX_ZIP_BYTES = 8 * 1024 * 1024
     }
 }

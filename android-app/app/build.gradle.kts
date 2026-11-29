@@ -76,7 +76,7 @@ abstract class CargoNdkTask : DefaultTask() {
         out.mkdirs()
         val args = mutableListOf("cargo", "ndk")
         abis.get().forEach { args += listOf("-t", it) }
-        args += listOf("-P", platform.get().toString(), "-o", out.absolutePath, "build", "--release")
+        args += listOf("-P", platform.get().toString(), "-o", out.absolutePath, "build", "--release", "--lib")
         execOps.exec {
             workingDir(crateDir.get().asFile)
             commandLine(args)
@@ -132,7 +132,7 @@ val cargoNdkBuild = tasks.register<CargoNdkTask>("cargoNdkBuild") {
 val webAssets = tasks.register<WebAssetsTask>("webAssets") {
     uiDir.set(repoRoot.dir("ui"))
     skinsDir.set(repoRoot.dir("skins"))
-    builtinSkins.set(listOf("raster", "sleeve"))
+    builtinSkins.set(listOf("raster", "sleeve", "deck", "starter"))
     outDir.set(layout.buildDirectory.dir("generated/webAssets"))
 }
 
@@ -150,5 +150,4 @@ dependencies {
     implementation(libs.androidx.media3.common)
     implementation(libs.androidx.webkit)
     testImplementation(libs.junit)
-    testImplementation(libs.org.json)
 }

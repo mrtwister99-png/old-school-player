@@ -1,0 +1,8 @@
+{
+  "format": 1,
+  "id": "muj-skin",
+  "name": "Můj skin",
+  "author": "Tvoje jméno",
+  "version": "1.0.0",
+  "description": "Vzor pro vlastní skin. Přejmenuj id a name, uprav style.css."
+}

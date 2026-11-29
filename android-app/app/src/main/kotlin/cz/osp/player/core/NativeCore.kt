@@ -32,6 +32,14 @@ object NativeCore {
     @JvmStatic external fun nativeDspSetEq(handle: Long, enabled: Boolean, preampDb: Float, gainsDb: FloatArray)
     @JvmStatic external fun nativeDspReset(handle: Long)
     @JvmStatic external fun nativeDspProcess(handle: Long, buf: FloatArray, n: Int, gain: Float)
+    // ---- skiny (player-core/src/skin.rs) ----
+
+    /** Ověří ZIP a rozbalí ho do [dir]; vrací JSON s výsledkem nebo kódem odmítnutí. */
+    @JvmStatic external fun nativeSkinInstall(zip: ByteArray, dir: String): String
+
+    /** Ověří manifest (skin.json); [builtin] povolí vyhrazené id. */
+    @JvmStatic external fun nativeSkinManifest(json: String, builtin: Boolean): String
+
     @JvmStatic external fun nativeMixFade(a: FloatArray, b: FloatArray, n: Int, channels: Int, pos: Long, len: Long)
 
     // ---- knihovna (player-core/src/library.rs) ----

@@ -418,3 +418,48 @@ pub extern "system" fn Java_cz_osp_player_core_NativeCore_nativeMixFade<'l>(
     crate::dsp::mix_fade(&mut va, &vb, channels.max(1) as u32, pos.max(0) as u64, len.max(1) as u64);
     let _ = env.set_float_array_region(&a, 0, &va);
 }
+
+// ===========================================================================
+// Skiny – stejný validátor jako nástroj skin-check
+// ===========================================================================
+
+/// Ověří ZIP a rozbalí ho do `dir` (neexistující složka). Vrací JSON
+/// `{"ok":true,"manifest":{…},…}` nebo `{"ok":false,"code":…,"message":…,"file":…}`.
+#[no_mangle]
+pub extern "system" fn Java_cz_osp_player_core_NativeCore_nativeSkinInstall<'l>(
+    mut env: JNIEnv<'l>,
+    _class: JClass<'l>,
+    zip: JByteArray<'l>,
+    dir: JString<'l>,
+) -> jstring {
+    let dir = jstr(&mut env, &dir);
+    let bytes = env.convert_byte_array(&zip).unwrap_or_default();
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        match crate::skin::read_zip(&bytes, crate::skin::Options::default()) {
+            Ok(pkg) => match crate::skin::write_to(std::path::Path::new(&dir), &pkg) {
+                Ok(()) => crate::skin::summary_json(&pkg),
+                Err(e) => serde_json::json!({"ok": false, "code": "io", "message": format!("skin nelze uložit: {e}")}),
+            },
+            Err(r) => r.to_json(),
+        }
+    }))
+    .unwrap_or_else(|_| serde_json::json!({"ok": false, "code": "panic", "message": "validátor selhal"}));
+    return_json(&mut env, Ok(result))
+}
+
+/// Ověří manifest nainstalovaného skinu (seznam skinů). Stejný JSON jako výše.
+#[no_mangle]
+pub extern "system" fn Java_cz_osp_player_core_NativeCore_nativeSkinManifest<'l>(
+    mut env: JNIEnv<'l>,
+    _class: JClass<'l>,
+    json: JString<'l>,
+    builtin: jboolean,
+) -> jstring {
+    let text = jstr(&mut env, &json);
+    let opts = crate::skin::Options { allow_reserved_id: builtin != 0 };
+    let r = match crate::skin::parse_manifest(text.as_bytes(), opts) {
+        Ok(m) => serde_json::json!({"ok": true, "manifest": m.to_json()}),
+        Err(e) => e.to_json(),
+    };
+    return_json(&mut env, Ok(r))
+}

@@ -1,0 +1,115 @@
+/* ============================================================================
+   Můj skin – vzor pro Old School Player (formát skinů v1)
+
+   Jak na to:
+   1. V skin.json změň "id" (malá písmena, číslice, pomlčka) a "name".
+   2. Uprav tento soubor. Měnit smíš cokoli: barvy, písmo i celé rozložení.
+   3. Zabal složku do ZIPu (skin.json a style.css musí být v kořeni nebo v jediné složce)
+      a otevři ho v telefonu – aplikace se zeptá, jestli ho nainstalovat.
+   Když se něco pokazí: ☰ Nabídka → Obnovit výchozí skin.
+
+   Co skin smí: CSS, obrázky (png, jpg, webp, gif), fonty (woff2, woff, ttf, otf),
+   náhled preview.png. Odkazy jen relativně na soubory ve skinu: url(obrazek.png).
+   Co nesmí: JavaScript, HTML, SVG, @import, odkazy na internet. Celý seznam
+   částí, stavů a proměnných je v docs/SKINS.md.
+   ============================================================================ */
+
+/* Barvy na jednom místě – stačí změnit tady. Proměnné patří na :root,
+   aby je viděla i stránka (body), nejen přehrávač. */
+:root {
+  --pozadi: #1f2a44;
+  --text: #f1f1e6;
+  --akcent: #ff7a59;
+  --plocha: #2b3a5c;
+}
+
+html, body { background: var(--pozadi); }
+body { color: var(--text); font-family: system-ui, sans-serif; }
+
+/* ---------------------------------------------------------------------------
+   ROZLOŽENÍ: mřížka s pojmenovanými oblastmi.
+   Ovládání (transport) je tady NAHOŘE. Zkus přesunout řádek "transport" jinam
+   nebo dej ovládání do sloupce vedle displeje:
+     grid-template-columns: 1fr 80px;
+     grid-template-areas: "display transport" "timeline transport" ...
+   --------------------------------------------------------------------------- */
+.player {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas:
+    "transport"
+    "artwork"
+    "display"
+    "timeline"
+    "modes"
+    "views"
+    "main";
+  grid-template-rows: auto auto auto auto auto auto 1fr;
+  gap: 12px;
+  height: 100%;
+  padding: 14px;
+}
+
+.transport { grid-area: transport; display: flex; gap: 8px; }
+.artwork   { grid-area: artwork; }
+.display   { grid-area: display; }
+.timeline  { grid-area: timeline; }
+.modes     { grid-area: modes; }
+.views     { grid-area: views; }
+/* Fronta, knihovna a text sdílejí jednu oblast – vidět je vždy jen jedna (podle data-view). */
+.queue, .library, .lyrics { grid-area: main; min-height: 0; }
+
+/* --- Obal: obrázek alba, nebo karta s iniciálou (--art-hue = odstín z názvu) */
+.artwork-card {
+  width: 50%;
+  margin: 0 auto;
+  border-radius: 16px;
+  background: hsl(var(--art-hue) 50% 45%);
+  font-size: 64px;
+  font-weight: bold;
+}
+.artwork-title { display: none; }
+.artwork-image { border-radius: 16px; }
+/* Skrýt obal úplně: .artwork { display: none; } */
+
+/* --- Displej */
+.display { text-align: center; }
+.display-title { font-size: 22px; font-weight: bold; }
+.display-artist { opacity: .8; }
+.display-meta, .display-status { font-size: 12px; opacity: .6; }
+.display-time { font-variant-numeric: tabular-nums; }
+
+/* --- Průběh: --progress je 0…1 ze skutečné pozice přehrávání */
+.timeline-bar { height: 8px; border-radius: 4px; background: var(--plocha); }
+.timeline-fill { background: var(--akcent); border-radius: 4px; }
+
+/* --- Tlačítka (každé má .icon a .label; skryj, co nechceš) */
+.btn {
+  flex: 1;
+  min-height: 52px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--plocha);
+  color: var(--text);
+}
+.transport .btn { display: flex; flex-direction: column; align-items: center; justify-content: center; }
+.btn .label { font-size: 11px; }
+/* Popisky play/pause přepíná základní CSS podle stavu – nevnucuj jim display. */
+.btn-play-pause { background: var(--akcent); color: #1f2a44; }
+/* Stav přehrávání je na .player jako data-state: idle | loading | playing | paused | ended | error */
+.player[data-state="playing"] .btn-play-pause { outline: 3px solid var(--text); }
+
+.modes { justify-content: center; }
+.modes .btn { flex: 0 0 64px; min-height: 40px; }
+.modes .btn[aria-pressed="true"] { background: var(--akcent); color: #1f2a44; }
+
+.view-button { border: 0; border-radius: 999px; background: var(--plocha); color: var(--text); padding: 8px; }
+.view-button[aria-pressed="true"] { background: var(--text); color: var(--pozadi); }
+
+/* --- Fronta, knihovna, text */
+.queue, .library, .lyrics { background: var(--plocha); border-radius: 12px; padding: 8px 12px; }
+.queue-list { overflow-y: auto; }
+.queue-item[aria-current="true"] .queue-button,
+.lyrics-item[aria-current="true"] .lyrics-line { color: var(--akcent); }
+.library-tab[aria-selected="true"] { color: var(--akcent); }
+.btn-small { flex: 0 0 auto; min-height: 34px; padding: 0 12px; }

@@ -1,10 +1,10 @@
 # Stav projektu
 
-_Poslední aktualizace: 2026-11-29 (běh 3)._
+_Poslední aktualizace: 2026-11-29 (běh 4)._
 
 - **Fáze 1 · v0.1 – dokončena** (test na zařízení proveden v běhu 1).
 - **Fáze 2 · v0.2 – dokončena**: knihovna, obaly a playlisty; test na zařízení v běhu 2.
-- **Fáze 3 · v0.3 – ODLOŽENA na pokyn vlastníka** (veřejný formát skinů se udělá po fázi 4).
+- **Fáze 3 · v0.3 – dokončena** (dělaná po fázi 4 na pokyn vlastníka): veřejný formát skinů v1, test na zařízení v běhu 4.
 - **Fáze 4 · v0.4 – implementována a otestována na zařízení**, kromě bodů v „Co NEBYLO ověřeno“.
 
 ## Co je implementováno
@@ -40,6 +40,25 @@ skiny Raster a Sleeve, přepnutí skinu za běhu s rollbackem, bezpečný import
   správa složek mezi nimi nejsou.
 - Skiny Raster a Sleeve mají vlastní podobu knihovny (Raster: hustý zelený seznam bez náhledů; Sleeve:
   dlaždice alb s obaly, přehrávač jako lišta dole).
+
+### Fáze 3 (v0.3) – veřejný formát skinů v1
+- **Jeden validační kontrakt v Rustu** (`player-core/src/skin.rs`) pro aplikaci i nástroje: limity (8 MB ZIP,
+  64 souborů, 2 MB/soubor po rozbalení, 8 MB celkem, 4 úrovně), cesty, typy, manifest, pravidla CSS.
+  Každé odmítnutí má stabilní kód (`bad-manifest`, `missing-css`, `css-external`, `forbidden-type` …),
+  zprávu a soubor. Kotlinový validátor odstraněn (jeho testy převedeny do Rustu).
+- **`skin.json` v1**: `format` (verze formátu, teď 1; vyšší → výzva k aktualizaci), `id`, `name`,
+  `version` (verze skinu), volitelně `author`, `description`; neznámé klíče se ignorují.
+- **Nástroj `skin-check`** (`cargo run --bin skin-check -- validate|pack …`) – stejný kód jako aplikace.
+- **Instalace** přes Soubory (VIEW `application/zip`) i Sdílet (SEND), vždy s potvrzením; ze správce.
+  Aktualizace stejného `id` nahradí starou verzi až po úspěšné kontrole (dočasná složka + výměna).
+- **Správce skinů** (☰ → Skiny…): náhled (`preview.png|jpg|webp`, jinak karta), autor, verze, popis,
+  Použít, Smazat (jen importované; smazání aktivního vrátí výchozí), Importovat, Uložit vzor.
+- **Třetí vestavěný skin Deck** (magnetofon): ovládání ve svislém sloupci kláves vpravo, cívky jako
+  pseudo-elementy točící se jen při hraní, vlastní textura přes `url()`, VFD displej, „kartička“ fronty.
+- **Vestavěné skiny používají jen veřejné možnosti** – test `builtin_and_example_skins_pass_the_public_contract`
+  je pouští stejným validátorem (jen s povoleným vyhrazeným id).
+- **Vzor** `skins/starter` (projde pravidly pro komunitní skiny; v aplikaci ☰ → Uložit vzor skinu),
+  dokumentace kontraktu [SKINS.md](SKINS.md) a návod [CREATE_SKIN.md](CREATE_SKIN.md).
 
 ### Fáze 4 (v0.4)
 - **Seek** (`decoder.rs`): seek v časové základně stopy (`SeekMode::Accurate`), zbytek do cíle se dodekóduje
@@ -115,6 +134,29 @@ Ovládáno přes `adb` (klepání do UI), čísla z logcatu (`OSP-Library`, `OSP
 
 Časy otevření a hledání jsou nad hotovým indexem; doba prvního skenu je uvedena zvlášť.
 
+### Test fáze 3 na zařízení (SM-S938B, API 37, 2026-11-29 07:02–07:06)
+Instalace spouštěná záměrem VIEW na ZIP v `Download/OSP-skins` (stejná cesta jako klepnutí v Souborech),
+klepání do UI s kontrolou, že je v popředí přehrávač.
+
+| Krok | Výsledek |
+|---|---|
+| Autor upraví jen CSS vzoru (ovládání dole, bez obalu, jiné barvy), zabalí `skin-check pack` a otevře ZIP | ✅ dotaz „Nainstalovat skin?“, po potvrzení nainstalován a použit, **ovládání dole** |
+| Aktualizace stejného skinu (1.0.1 → 1.0.2) | ✅ nahrazen, v úložišti žádné dočasné ani staré složky |
+| Neplatný manifest (bez `format`) | ✅ odmítnut: „skin.json: chybí „format“…“, kód `bad-manifest` |
+| Chybějící `style.css` | ✅ odmítnut, kód `missing-css` |
+| Externí obsah `url(https://…)` | ✅ odmítnut, kód `css-external` s vysvětlením |
+| JavaScript v balíčku | ✅ odmítnut: „hack.js: typ .js není povolen…“, kód `forbidden-type` |
+| Příliš velký obsah (3 MB nul = 3,4 kB ZIP, „zip bomba“) | ✅ odmítnut podle skutečně rozbalené velikosti, kód `file-too-large` |
+| Po každém odmítnutí | ✅ „Původní vzhled zůstal beze změny“, aktivní skin nezměněn |
+| Správce skinů | ✅ 3 vestavěné + importované, autor/verze/popis, ✓ u aktivního, Smazat jen u importovaných |
+| Použít Deck ze správce | ✅ přepnuto bez reloadu, uloženo jako aktivní; rozložení se sloupcem kláves |
+| Smazat importovaný skin | ✅ po nativním potvrzení odstraněn |
+| Uložit vzor skinu z telefonu | ✅ ZIP v Download; na počítači `skin-check validate` → platný |
+
+Nalezeno a opraveno během testu: **chyby ve vzoru** – barevné proměnné na `.player` nebyly vidět z `body`
+(černý text na černém displeji) a vynucené `display` u popisků zobrazilo „Přehrát“ i „Pauza“ najednou.
+Proměnné jsou teď na `:root` a popisky přepíná základní CSS.
+
 ### Test fáze 4 na zařízení (SM-S938B, API 37, 2026-11-29 05:39–05:45)
 Testovací alba: `build/gapless-album` – přelaďovaný tón 20 s rozříznutý na 4 části v nezarovnaných místech
 (211 111 / 432 123 / 655 555 vzorků), MP3 192 kb/s i FLAC; k části 1 `.lrc` a ReplayGain −9 dB / špička 0,40.
@@ -149,6 +191,14 @@ Nalezeno a opraveno během testu:
 Kromě toho na počítači (náhled se zkušebními daty) opraveny 4 chyby rozložení Sleeve.
 
 ## Co NEBYLO ověřeno
+
+Fáze 3:
+- Klepnutí na ZIP přímo v aplikaci Soubory a sdílení z jiné aplikace (ověřeno stejným záměrem VIEW z adb;
+  filtr pro SEND je v manifestu, ale ručně nevyzkoušen).
+- Točení cívek v Decku při hraní (vlastník měl pozastavenou vlastní nahrávku, nechtěl jsem ji spouštět).
+- Vestavěné skiny zatím nemají `preview.png` (správce ukazuje karty); náhledy ze screenshotů by obsahovaly
+  názvy skladeb vlastníka – udělat s testovací knihovnou.
+
 
 Fáze 4:
 - **Přechod mezi skladbami s jiným formátem** (např. 44,1 → 48 kHz) na zařízení – test jsem vynechal,
@@ -192,12 +242,7 @@ Podrobnosti v [BUILD.md](BUILD.md). Měření: `adb logcat -s OSP-Perf OSP-Libra
 
 ## První úkol na příště
 
-Na zařízení ověřit přechod mezi formáty (album s 44,1 kHz MP3 a 48 kHz FLAC, např. „Ráno 01“ z testovací
-knihovny) a repeat ONE. Potom podle pokynu vlastníka **fáze 3** (veřejný formát skinů v1) nebo fáze 5.
-
----
-Původní plán po fázi 2 (fáze 3 odložena):
-
-Fáze 3 · v0.3: ustálit `skin.json` (formát v1: `id`, název, autor, verze skinu, verze formátu) a
-sepsat veřejný kontrakt v `docs/SKINS.md` z aktuálních částí UI (včetně knihovny z v0.2), pak sdílený
-validátor a instalaci přes Files/Sdílet. Na telefonu je teď v knihovně `OSP-library` a `OSP-empty`.
+1. Na zařízení ověřit přechod mezi formáty (44,1 → 48 kHz) a repeat ONE (zbylé z fáze 4).
+2. Náhledy `preview.png` pro Raster, Sleeve a Deck z testovací knihovny.
+3. Pak **fáze 5 · v0.5 – Android pro skutečné používání** (systémové plochy, sluchátka/BT, přerušení,
+   sleep timer, widget, nastavení).

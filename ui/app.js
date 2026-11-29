@@ -591,6 +591,7 @@
   }
 
   function closeSheet() {
+    skinsOpen = false;
     if (editing) { audioSettings = editing; editing = null; }
     el.sheet.hidden = true;
     delete player.dataset.sheet;
@@ -716,6 +717,8 @@
           closeSheet();
           break;
         case 'lyric-seek': send({ cmd: 'seek', ms: d.t }); break;
+        case 'skin-use': send({ cmd: a, id: d.id }); break;
+        case 'skin-delete': send({ cmd: a, id: d.id }); break;
         case 'sheet-close': closeSheet(); break;
         default: send({ cmd: a }); // play-pause, next, prev, pick-folder, scan, scan-cancel
       }
@@ -939,6 +942,48 @@
     openSheet('Zvuk a přehrávání', nodes);
   }
 
+  // ------------------------------------------------------------ správce skinů
+  let skinsOpen = false;
+  function skinsSheet(items) {
+    const nodes = items.map((it) => {
+      const row = h('div', 'skin-item');
+      if (it.active) row.dataset.active = 'true';
+      let pic;
+      if (it.preview) {
+        pic = h('img', 'skin-preview');
+        pic.alt = '';
+        pic.loading = 'lazy';
+        pic.src = it.preview;
+        pic.addEventListener('error', () => pic.replaceWith(card(it.name)), { once: true });
+      } else {
+        pic = card(it.name);
+        pic.classList.add('skin-preview');
+      }
+      const text = h('div', 'skin-text');
+      text.append(h('span', 'skin-name', it.name));
+      text.append(h('span', 'skin-meta', [it.builtin ? 'vestavěný' : (it.author || 'neznámý autor'), `verze ${it.version}`].join(' · ')));
+      if (it.description) text.append(h('span', 'skin-desc', it.description));
+      const acts = h('div', 'skin-actions');
+      const use = button('btn btn-small skin-use', 'skin-use', it.active ? 'Používá se' : 'Použít');
+      use.lib = { id: it.id };
+      use.disabled = !!it.active;
+      acts.append(use);
+      if (!it.builtin) {
+        const del = button('btn btn-small skin-delete', 'skin-delete', 'Smazat');
+        del.lib = { id: it.id };
+        del.setAttribute('aria-label', `Smazat skin ${it.name}`);
+        acts.append(del);
+      }
+      row.append(pic, text, acts);
+      return row;
+    });
+    const imp = button('btn sheet-option', 'skin-import', 'Importovat skin (ZIP)…');
+    const starter = button('btn sheet-option', 'skin-starter', 'Uložit vzor skinu (ZIP)…');
+    nodes.push(imp, starter, h('p', 'sheet-text', 'Skin mění jen vzhled a rozložení. Nemůže spouštět skripty, sahat na internet ani měnit zvuk.'));
+    openSheet('Skiny', nodes);
+    skinsOpen = true;
+  }
+
   window.osp = {
     /** Systémové „Zpět“: vrací true, pokud ho UI zpracovalo (jinak se aplikace zavře). */
     back() {
@@ -958,6 +1003,9 @@
         case 'message': showMessage(m.text); break;
         case 'scan': renderScan(m); break;
         case 'lyrics': renderLyrics(m.lines || []); break;
+        case 'skins':
+          if (m.open || (skinsOpen && !el.sheet.hidden)) skinsSheet(m.items || []);
+          break;
         case 'audio':
           // Během úprav v panelu platí hodnoty z panelu; odpověď nativní strany je nepřepíše.
           if (!editing || el.sheet.hidden) audioSettings = m.settings;

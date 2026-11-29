@@ -1,64 +1,132 @@
-# Skiny – pracovní kontrakt v0.1
+# Skiny – veřejný formát v1
 
-> Veřejný a stabilní formát v1 vznikne ve fázi 3. Tento popis odpovídá tomu, co aplikace umí teď.
+Skin mění vzhled **i rozložení** Old School Playeru čistým CSS. Všechny skiny – vestavěné (Raster, Sleeve,
+Deck) i komunitní – kreslí stejný HTML dokument a používají stejné povely, frontu i přehrávač. Vestavěné
+skiny používají jen to, co je popsané tady; projdou stejným validátorem jako komunitní (`cargo test`).
 
-Skin je složka (nebo ZIP) se souborem `skin.json` a `style.css`. Načte se až za základní
-`ui/base.css` a může přepsat cokoli – barvy, písmo i celé rozložení (Grid, Flexbox, pořadí, skrytí částí).
+Návod krok za krokem: [CREATE_SKIN.md](CREATE_SKIN.md). Vzor: `skins/starter` (v aplikaci ☰ → Uložit vzor skinu).
 
-## skin.json
+## Balíček
+
+ZIP se souborem `skin.json` a `style.css` v kořeni (nebo v jediné složce – ta se při instalaci odstraní).
+
+| Soubor | Povinný | Poznámka |
+|---|---|---|
+| `skin.json` | ano | manifest, viz níže |
+| `style.css` | ano | UTF-8; načte se za základním `ui/base.css` |
+| `preview.png` / `.jpg` / `.webp` | ne | náhled ve správci skinů (ideálně čtverec 256 px) |
+| obrázky `.png .jpg .jpeg .webp .gif` | ne | odkazované přes `url(cesta)` |
+| fonty `.woff2 .woff .ttf .otf` | ne | přes `@font-face { src: url(font.woff2) }` – licence fontu musí distribuci dovolovat |
+| `.txt`, `.md` | ne | licence, poznámky |
+
+### skin.json
 
 ```json
-{ "format": 1, "id": "amber", "name": "Amber", "author": "Jméno", "version": "1.0.0" }
+{
+  "format": 1,
+  "id": "muj-skin",
+  "name": "Můj skin",
+  "version": "1.0.0",
+  "author": "Jméno",
+  "description": "Krátký popis do správce skinů."
+}
 ```
 
-- `id`: 2–40 znaků `a-z`, `0-9`, `-`; nesmí být `raster`, `sleeve`, `default`. Import stejného `id` nahradí starou verzi (až po úspěšné kontrole).
-- `name`: povinný, max. 60 znaků. `author`, `version`: volitelné.
-
-## Části dokumentu (stejné HTML pro všechny skiny)
-
-| Selektor | Obsah |
+| Klíč | Pravidlo |
 |---|---|
-| `.player` | kořen; atributy `data-state` (`idle`, `loading`, `playing`, `paused`, `ended`, `error`), `data-empty` (`true`/`false`), `data-want` (úmysl hrát) |
-| `.artwork` › `.artwork-card` › `.artwork-initial`, `.artwork-title` | typografická karta (obaly přijdou ve v0.2) |
-| `.display` › `.display-status`, `.display-title` › `.display-title-text`, `.display-meta` › `.display-position`, `.display-format`, `.display-time` › `.time-elapsed`, `.time-separator`, `.time-total` | displej |
-| `.timeline` › `.timeline-bar` › `.timeline-fill` | průběh |
-| `.transport` › `.btn.btn-prev`, `.btn.btn-play-pause`, `.btn.btn-next`, `.btn.btn-folder` | ovládání; uvnitř `.icon` a `.label` (u play/pause `.icon-play`, `.icon-pause`, `.label-play`, `.label-pause`) |
-| `.queue` › `.queue-header` (`.queue-heading`, `.queue-count`), `.queue-list` › `.queue-item[aria-current="true"]` › `.queue-button` › `.queue-number`, `.queue-title`; `.queue-empty` | fronta |
+| `format` | **verze formátu**, povinná, teď `1`. Vyšší číslo aplikace odmítne s výzvou k aktualizaci (`unsupported-format`). |
+| `id` | povinné, 2–40 znaků `a-z 0-9 -`, začíná písmenem/číslicí. Import skinu se stejným `id` nahradí starou verzi – **až po úspěšné kontrole**; při chybě zůstane stará verze. Vyhrazená: `raster`, `sleeve`, `deck`, `default`, `starter`. |
+| `name` | povinný, 1–60 znaků |
+| `version` | **verze skinu**, povinná, 1–20 znaků `a-z A-Z 0-9 . - +` (např. `1.2.0`) |
+| `author` | volitelný, max. 80 znaků |
+| `description` | volitelný, max. 300 znaků |
+
+Neznámé klíče se ignorují (budoucí rozšíření formátu v1 je nerozbijí).
+
+### Limity a bezpečnost
+
+| Limit | Hodnota | Kód odmítnutí |
+|---|---|---|
+| velikost ZIPu | 8 MB | `too-large` |
+| počet souborů | 64 | `too-many-files` |
+| jeden soubor po rozbalení | 2 MB (počítá se skutečně rozbalené, ne údaj z hlavičky) | `file-too-large` |
+| vše po rozbalení | 8 MB | `too-large` |
+| zanoření složek | max. 4 úrovně | `too-deep` |
+| cesty | žádné `..`, absolutní cesty, `\`, `:` | `bad-path` |
+| typy souborů | jen z tabulky výše; **žádný JavaScript, HTML, SVG** | `forbidden-type` |
+
+Pravidla pro `style.css`:
+
+| Zakázáno | Kód |
+|---|---|
+| `@import` | `css-import` |
+| URL se schématem (`https:`, `http:`, `file:`, `content://`, `blob:` …), `//server`, `data:` jiné než `data:image/png\|jpeg\|gif\|webp` – i mimo `url()`, např. v `image-set("…")` | `css-external` |
+| `url()` mimo balíček (`/…`, `../…`) | `css-outside` |
+| `url()` na soubor, který v balíčku není | `css-missing-file` |
+| `expression()`, `javascript:`, `-moz-binding`, `behavior:`, `src()` | `css-active` |
+
+Další kódy: `not-zip`, `duplicate`, `missing-manifest`, `missing-css`, `bad-manifest`, `bad-css`, `reserved-id`.
+Kontrolu dělá `player-core/src/skin.rs` – v aplikaci i v nástroji `skin-check` (viz CREATE_SKIN.md).
+
+I kdyby něco prošlo, stránka má CSP bez sítě a cizích skriptů, WebView blokuje všechny požadavky mimo
+aplikaci a aplikace nemá oprávnění INTERNET. Skin nemá přístup k nativnímu rozhraní (jen vlastní JS
+aplikace) a **nemůže měnit zvuk** – EQ, ReplayGain a crossfade patří nastavení přehrávače.
+
+## Dokument, který skin stylizuje
+
+Stejné HTML pro všechny skiny (`ui/index.html`). Části (třídy) jsou stabilní kontrakt v1:
+
+| Část | Obsah |
+|---|---|
+| `.player` | kořen; nese stavy a proměnné (níže) |
+| `.artwork` › `.artwork-card` › `.artwork-image`, `.artwork-initial`, `.artwork-title` | obal alba, nebo typografická karta (iniciála + název) |
+| `.display` › `.display-status`, `.display-title` › `.display-title-text`, `.display-artist`, `.display-meta` (`.display-position`, `.display-format`), `.display-time` (`.time-elapsed`, `.time-separator`, `.time-total`) | displej |
+| `.timeline` › `.timeline-bar` (posuvník, `role="slider"`) › `.timeline-fill` | průběh a seek |
+| `.transport` › `.btn.btn-prev`, `.btn.btn-play-pause`, `.btn.btn-next`, `.btn.btn-folder` | ovládání; uvnitř `.icon` a `.label`, u play/pause `.icon-play`, `.icon-pause`, `.label-play`, `.label-pause` |
+| `.modes` › `.btn.btn-shuffle`, `.btn.btn-repeat` (› `.repeat-one`) | náhodně / opakování (`aria-pressed`) |
+| `.views` › `.view-button[data-view="player\|library\|lyrics"][aria-pressed]` | přepínač pohledů |
+| `.queue` › `.queue-header` (`.queue-heading`, `.queue-count`), `.queue-list` › `.queue-item[aria-current]` › `.queue-button` (`.queue-number`, `.queue-title`), `.queue-tool` (`.queue-up`, `.queue-down`, `.queue-remove`); `.queue-empty` | fronta |
+| `.library` › `.library-tabs` › `.library-tab[data-tab][aria-selected]`; `.library-toolbar` (`.library-search`, `.library-sort`); `.library-header` (`.library-back`, `.library-heading`, `.library-actions`); `.library-list`; `.library-empty`; `.scan-status` (`.scan-text`, `.scan-buttons`) | knihovna |
+| `.lib-row` (`.lib-track`, `.lib-album`, `.lib-artist`, `.lib-folder`, `.lib-root`, `.lib-playlist`, `.lib-new`; `[data-unavailable]`) › `.lib-main` › `.lib-thumb` / `.lib-thumb-card` / `.lib-number`, `.lib-text` (`.lib-title`, `.lib-sub`), `.lib-meta`; `.lib-more`, `.lib-move` (`.lib-up`, `.lib-down`), `.lib-remove` | řádky knihovny |
+| `.lyrics` › `.lyrics-list` › `.lyrics-item[aria-current]` › `.lyrics-line`; `.lyrics-empty` | text skladby (.lrc) |
+| `.sheet` › `.sheet-panel` › `.sheet-title`, `.sheet-body`, `.sheet-close`; uvnitř `.sheet-option`, `.sheet-form`, `.sheet-input`, `.sheet-ok`, `.sheet-danger`, `.sheet-text`, `.audio-row`, `.audio-eq`, `.audio-band`, `.skin-item` … | panely (akce, zvuk, skiny) |
 | `.message` | krátké hlášení |
-| `.artwork-image` | obal alba (je-li); bez obalu skrytý, `.player[data-cover]` = `true`/`false` |
-| `.display-artist` | interpret — album |
-| `.views` › `.view-button[data-view="player"\|"library"][aria-pressed]` | přepínač pohledů (v0.2) |
-| `.library` › `.library-tabs` (`.library-tab[data-tab][aria-selected]`), `.library-toolbar` (`.library-search`, `.library-sort`), `.library-header` (`.library-back`, `.library-heading`, `.library-actions`), `.library-list`, `.library-empty`, `.scan-status` (`.scan-text`, `.scan-buttons`) | knihovna (v0.2) |
-| `.lib-row` (`.lib-track`, `.lib-album`, `.lib-artist`, `.lib-folder`, `.lib-root`, `.lib-playlist`, `.lib-new`; `[data-unavailable]`) › `.lib-main` › `.lib-thumb` / `.lib-thumb-card` / `.lib-number`, `.lib-text` (`.lib-title`, `.lib-sub`), `.lib-meta`; dále `.lib-more`, `.lib-move` (`.lib-up`, `.lib-down`), `.lib-remove` | řádky knihovny |
-| `.sheet` › `.sheet-panel` › `.sheet-title`, `.sheet-body` (`.sheet-option`, `.sheet-form`, `.sheet-input`, `.sheet-ok`, `.sheet-danger`), `.sheet-close` | panel akcí |
+| `.btn-small` | malá tlačítka (knihovna, panely) |
 
-Další atributy `.player` od v0.2: `data-view` (`player` / `library`), `data-tab`, `data-scanning`, `data-sheet`.
-Fronta (`.queue`) a knihovna (`.library`) se ve vestavěných skinech dělí o tutéž oblast Gridu – vidět je vždy
-jen jedna podle `data-view`.
-| `html[data-skin]` | id aktivního skinu |
+### Stavy (atributy na `.player`)
 
-## Proměnné
+| Atribut | Hodnoty |
+|---|---|
+| `data-state` | `idle`, `loading`, `playing`, `paused`, `ended`, `error` |
+| `data-want` | `true` když uživatel chce hrát (i během načítání) |
+| `data-empty` | `true` když je fronta prázdná |
+| `data-view` | `player`, `library`, `lyrics` |
+| `data-tab` | `tracks`, `albums`, `artists`, `folders`, `playlists` |
+| `data-cover` | `true` když je k dispozici obrázek obalu |
+| `data-shuffle` | `true` / `false` |
+| `data-repeat` | `off`, `all`, `one` |
+| `data-lyrics` | `true` když má skladba text |
+| `data-scanning` | `true` během skenu knihovny |
+| `data-seeking` | `true` během tažení po časové ose |
+| `data-sheet` | `open` když je otevřený panel |
 
-- `--progress` (0–1) na `.player` – průběh ze skutečné pozice přehrávání.
-- `--art-hue` (0–359) na `.player` – odstín odvozený z názvu skladby.
+Na `<html>`: `data-skin` = id aktivního skinu.
 
-## Akce
+### Proměnné (na `.player`)
 
-Tlačítka nesou `data-action`: `prev`, `play-pause`, `next`, `pick-folder`, `play-index`. Skin je nemůže
-přidávat ani měnit – jen je stylovat, přesouvat nebo skrýt.
+| Proměnná | Význam |
+|---|---|
+| `--progress` | 0–1, průběh skladby ze skutečné pozice přehrávání |
+| `--art-hue` | 0–359, odstín odvozený z názvu (pro karty bez obalu) |
 
-## Co ZIP smí obsahovat (kontroluje `SkinZip.kt`)
+### Akce
 
-- Typy: `.json .css .png .jpg .jpeg .webp .gif .woff .woff2 .ttf .otf .txt .md`. Žádné `.js`, `.html`, `.svg`.
-- Max. 64 souborů, 2 MB na soubor, 8 MB rozbaleno celkem; max. 4 úrovně složek.
-- Cesty bez `..`, `\`, `:` a absolutních cest. Soubory mohou být v kořeni ZIPu nebo v jediné složce.
-- CSS: zakázáno `@import`, `expression()`, `javascript:`, `src()`, URL se schématem (`https:`, `file:`, …) a `//…`.
-  `url()` smí mířit jen na soubor v balíčku nebo na `data:image/png|jpeg|gif|webp`.
-- Navíc: stránka má CSP bez sítě a skriptů mimo aplikaci, WebView blokuje všechny požadavky mimo
-  vlastní doménu a aplikace nemá oprávnění INTERNET.
+Tlačítka nesou `data-action` (`prev`, `play-pause`, `next`, `pick-folder`, `shuffle`, `repeat`, `view`, `tab`,
+`play-index` …). Skin je **nemůže přidávat ani měnit** – smí je stylovat, přesouvat (Grid, Flexbox, `order`)
+nebo skrýt. Skrytím důležité akce si autor může skin rozbít; pro takový případ je vždy k dispozici nativní
+☰ Nabídka → Obnovit výchozí skin.
 
-## Vyzkoušení
+## Kompatibilita
 
-`tests/fixtures/skins/amber` je ukázkový vlastní skin (jantarový, ovládání přesunuté nahoru).
-Zabalit: `tools/pack-skin.sh tests/fixtures/skins/amber amber.zip`, v aplikaci ☰ Nabídka → Importovat skin.
-Když se cokoli pokazí: ☰ Nabídka → Obnovit výchozí skin.
+Formát v1 se bude rozšiřovat jen přidáváním (nové části, stavy, proměnné). Stávající třídy a atributy se
+nepřejmenují. Změna, která by staré skiny rozbila, zvýší `format` na 2.

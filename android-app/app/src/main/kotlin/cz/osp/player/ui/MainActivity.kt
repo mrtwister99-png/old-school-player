@@ -90,6 +90,9 @@ class MainActivity : ComponentActivity() {
         if (uri != null) importSkin(uri)
     }
     private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    private val saveStarter = registerForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+        if (uri != null) exportStarter(uri)
+    }
 
     private val ticker = object : Runnable {
         override fun run() {
@@ -111,7 +114,14 @@ class MainActivity : ComponentActivity() {
         library.addChangeListener(libraryChanged)
         migrateV01Folder()
         installBackHandler()
+        handleSkinIntent(intent)
         maybeAskNotificationPermission()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleSkinIntent(intent)
     }
 
     override fun onStart() {
@@ -200,14 +210,18 @@ class MainActivity : ComponentActivity() {
             menu.menu.add(1, MENU_SKIN_BASE + i, 10 + i, label)
         }
         menu.menu.add(0, MENU_AUDIO, 1, "Zvuk a přehrávání…")
+        menu.menu.add(0, MENU_SKINS, 2, "Skiny…")
         menu.menu.add(2, MENU_IMPORT, 100, "Importovat skin (ZIP)…")
-        menu.menu.add(2, MENU_RESET, 101, "Obnovit výchozí skin")
+        menu.menu.add(2, MENU_STARTER, 101, "Uložit vzor skinu (ZIP)…")
+        menu.menu.add(2, MENU_RESET, 102, "Obnovit výchozí skin")
         menu.setOnMenuItemClickListener { item ->
             when (item.itemId) {
                 MENU_FOLDER -> pickFolder.launch(null)
                 MENU_IMPORT -> pickSkinZip.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream"))
                 MENU_RESET -> resetSkin()
                 MENU_AUDIO -> sendAudioSettings(open = true)
+                MENU_SKINS -> sendSkins(open = true)
+                MENU_STARTER -> saveStarter.launch("muj-skin.zip")
                 else -> skinList.getOrNull(item.itemId - MENU_SKIN_BASE)?.let(::applySkin)
             }
             true
@@ -315,9 +329,17 @@ class MainActivity : ComponentActivity() {
             "queue-remove" -> engine.removeFromQueue(msg.optInt("index", -1))
             "play-next", "add-queue" -> enqueue(msg)
             "audio-get" -> sendAudioSettings(open = false)
+            "skins-list" -> sendSkins(open = false)
+            "skin-use" -> skins.find(msg.optString("id"))?.let(::applySkin)
+            "skin-delete" -> confirmDeleteSkin(msg.optString("id"))
+            "skin-import" -> pickSkinZip.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream"))
+            "skin-starter" -> saveStarter.launch("muj-skin.zip")
             "audio-set" -> msg.optJSONObject("settings")?.let { engine.updateSettings(AudioSettings.fromJson(it)); sendAudioSettings(open = false) }
             "pick-folder" -> pickFolder.launch(null)
-            "skin-applied" -> skins.confirmApplied(msg.optString("id"))
+            "skin-applied" -> {
+                skins.confirmApplied(msg.optString("id"))
+                sendSkins(open = false)
+            }
             "skin-failed" -> Toast.makeText(this, "Skin se nepodařilo načíst – zůstává původní vzhled", Toast.LENGTH_LONG).show()
             else -> Log.w(TAG, "neznámý povel z UI: ${msg.optString("cmd")}")
         }
@@ -384,16 +406,70 @@ class MainActivity : ComponentActivity() {
             val result = runCatching { skins.import(uri) }
             main.post {
                 result.onSuccess {
-                    Toast.makeText(this, "Skin „${it.name}“ nainstalován", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, "Skin „${it.name}“ ${it.version} nainstalován", Toast.LENGTH_SHORT).show()
                     applySkin(it)
+                    sendSkins(open = false)
                 }.onFailure {
                     Log.w(TAG, "import skinu", it)
+                    val code = (it as? cz.osp.player.skins.SkinRejected)?.code
                     android.app.AlertDialog.Builder(this)
-                        .setTitle("Skin nelze importovat")
-                        .setMessage(it.message ?: it.javaClass.simpleName)
+                        .setTitle("Skin nelze nainstalovat")
+                        .setMessage((it.message ?: it.javaClass.simpleName) +
+                            (if (code != null) "\n\nKód: $code (viz návod pro autory skinů)" else "") +
+                            "\n\nPůvodní vzhled zůstal beze změny.")
                         .setPositiveButton("OK", null)
                         .show()
                 }
+            }
+        }
+    }
+
+    /** Otevření ZIPu ze Souborů nebo sdílení z jiné aplikace. Vždy se zeptá. */
+    private fun handleSkinIntent(i: Intent?) {
+        i ?: return
+        val uri: Uri? = when (i.action) {
+            Intent.ACTION_VIEW -> i.data
+            Intent.ACTION_SEND -> if (Build.VERSION.SDK_INT >= 33) i.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                else @Suppress("DEPRECATION") (i.getParcelableExtra(Intent.EXTRA_STREAM) as? Uri)
+            else -> null
+        }
+        if (uri == null || i.getBooleanExtra(HANDLED, false)) return
+        i.putExtra(HANDLED, true) // po rotaci se dotaz neopakuje
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Nainstalovat skin?")
+            .setMessage("Soubor se ověří (jen CSS, obrázky a fonty, žádné skripty ani odkazy na internet) a pak se skin použije. Kdykoli ho můžeš smazat nebo obnovit výchozí vzhled.")
+            .setPositiveButton("Nainstalovat") { _, _ -> importSkin(uri) }
+            .setNegativeButton("Zrušit", null)
+            .show()
+    }
+
+    private fun sendSkins(open: Boolean) {
+        val active = skins.active().id
+        val items = JSONArray(skins.list().map { it.toJson(it.id == active) })
+        send(JSONObject().put("type", "skins").put("open", open).put("items", items))
+    }
+
+    private fun confirmDeleteSkin(id: String) {
+        val entry = skins.find(id) ?: return
+        if (entry.builtin) return
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Smazat skin „${entry.name}“?")
+            .setMessage("Skin se odstraní z aplikace. Pokud je právě použitý, vrátí se výchozí vzhled.")
+            .setPositiveButton("Smazat") { _, _ ->
+                val wasActive = skins.active().id == id
+                skins.delete(id)
+                if (wasActive) sendSkin(skins.defaultSkin)
+                sendSkins(open = false)
+            }
+            .setNegativeButton("Zrušit", null)
+            .show()
+    }
+
+    private fun exportStarter(uri: Uri) {
+        io.execute {
+            val ok = runCatching { contentResolver.openOutputStream(uri)?.use { skins.exportStarter(it) } != null }.getOrDefault(false)
+            main.post {
+                Toast.makeText(this, if (ok) "Vzor skinu uložen – uprav style.css, zabal do ZIPu a nainstaluj." else "Vzor skinu se nepodařilo uložit", Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -571,10 +647,13 @@ class MainActivity : ComponentActivity() {
         private const val TAG = "OSP-UI"
         private const val HOST = "appassets.androidplatform.net"
         private const val PREF_FOLDER = "folderTree"
+        private const val HANDLED = "cz.osp.player.SKIN_INTENT_HANDLED"
         private const val MENU_FOLDER = 1
         private const val MENU_IMPORT = 2
         private const val MENU_RESET = 3
         private const val MENU_AUDIO = 4
+        private const val MENU_SKINS = 5
+        private const val MENU_STARTER = 6
         private const val MENU_SKIN_BASE = 100
 
         /** Metody knihovny, které smí volat webové UI. Sken a správa složek mezi nimi nejsou. */

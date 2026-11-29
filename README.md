@@ -9,18 +9,19 @@ stejné příkazy, stejnou frontu a stejný motor.
 - **UI v HTML/CSS** (`ui/`) ve WebView, **skiny** (`skins/`) jako deklarativní balíčky bez JavaScriptu.
 - Bez účtu, bez internetu (aplikace nemá oprávnění INTERNET).
 
-Stav: **v0.4 – knihovna, gapless, crossfade, EQ, ReplayGain, texty (prototyp ve vývoji; fáze 3 odložena).** Viz [docs/STATUS.md](docs/STATUS.md) a [docs/ROADMAP.md](docs/ROADMAP.md).
+Stav: **v0.4 + v0.3 – knihovna, gapless, crossfade, EQ, ReplayGain, texty a veřejný formát skinů v1 (prototyp ve vývoji).** Viz [docs/STATUS.md](docs/STATUS.md) a [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Dokumentace
 
 - [Sestavení a testy](docs/BUILD.md)
-- [Skiny – kontrakt v0.1](docs/SKINS.md)
+- [Skiny – veřejný formát v1](docs/SKINS.md) · [Vytvoř si vlastní skin](docs/CREATE_SKIN.md)
 - [Roadmapa](docs/ROADMAP.md) · [Aktuální stav](docs/STATUS.md)
 
 ## Vestavěné skiny
 
 - **Raster** – tmavý přístroj se zeleným LCD, hranatá tlačítka, kompaktní seznam.
-- **Sleeve** – světlý, dominantní čtvercová karta skladby, obří tlačítko pauzy, vzdušný seznam.
+- **Sleeve** – světlý, dominantní čtvercový obal, obří tlačítko pauzy, vzdušný seznam.
+- **Deck** – kazetový magnetofon: ovládání ve sloupci kláves vpravo, točící se cívky, tyrkysový displej.
 
 Vizuální identita, ikona i skiny jsou vlastní; nepoužívá se žádná cizí grafika ani zvuky.
 Licence projektu zatím nebyla zvolena – rozhodne vlastník.
