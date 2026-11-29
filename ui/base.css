@@ -179,3 +179,11 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .skin-meta, .skin-desc { font-size: .8em; opacity: .75; }
 .skin-actions { grid-area: acts; display: flex; gap: 6px; }
 .skin-item[data-active="true"] .skin-name::after { content: " ✓"; }
+
+/* ---------------------------------------------------------------- v0.5: časovač spánku
+ * .display-sleep (uvnitř .display-meta) ukazuje zbývající čas; .player[data-sleep] = off | minutes |
+ * end_of_track | end_of_album.
+ */
+.display-sleep { white-space: nowrap; }
+.settings-root { display: flex; align-items: center; gap: 8px; }
+.settings-root .lib-text { flex: 1; min-width: 0; }

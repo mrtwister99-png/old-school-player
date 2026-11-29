@@ -42,6 +42,7 @@
     repeat: $('.btn-repeat'),
     lyrics: $('.lyrics'),
     lyricsList: $('.lyrics-list'),
+    sleep: $('.display-sleep'),
   };
 
   const STATUS_TEXT = {
@@ -133,6 +134,7 @@
   function renderPosition(positionMs, durationMs, force) {
     lastPos = positionMs;
     lastDur = durationMs;
+    if (sleepInfo) renderSleep(sleepInfo.mode, sleepInfo.left);
     if (seeking && !force) return;
     highlightLyric(positionMs);
     el.bar.setAttribute('aria-valuetext', fmtTime(positionMs));
@@ -173,6 +175,8 @@
     player.dataset.shuffle = String(!!s.shuffle);
     player.dataset.repeat = s.repeat || 'off';
     player.dataset.lyrics = String(!!s.hasLyrics);
+    sleepInfo = { mode: s.sleepMode || 'OFF', left: s.sleepRemainingMs };
+    renderSleep(sleepInfo.mode, sleepInfo.left);
     el.shuffle.setAttribute('aria-pressed', String(!!s.shuffle));
     el.repeat.setAttribute('aria-pressed', String(s.repeat && s.repeat !== 'off'));
     el.repeat.setAttribute('aria-label', `Opakování: ${({ off: 'vypnuto', all: 'celá fronta', one: 'jedna skladba' })[s.repeat] || 'vypnuto'}`);
@@ -592,6 +596,7 @@
 
   function closeSheet() {
     skinsOpen = false;
+    settingsOpen = false;
     if (editing) { audioSettings = editing; editing = null; }
     el.sheet.hidden = true;
     delete player.dataset.sheet;
@@ -718,6 +723,11 @@
           break;
         case 'lyric-seek': send({ cmd: 'seek', ms: d.t }); break;
         case 'skin-use': send({ cmd: a, id: d.id }); break;
+        case 'sleep-set':
+          send({ cmd: a, mode: d.mode, minutes: d.minutes || 0 });
+          closeSheet();
+          break;
+        case 'covers-clear': send({ cmd: a }); break;
         case 'skin-delete': send({ cmd: a, id: d.id }); break;
         case 'sheet-close': closeSheet(); break;
         default: send({ cmd: a }); // play-pause, next, prev, pick-folder, scan, scan-cancel
@@ -942,6 +952,82 @@
     openSheet('Zvuk a přehrávání', nodes);
   }
 
+  // ------------------------------------------------------------ časovač spánku
+  let sleepInfo = null;
+  function renderSleep(mode, left) {
+    player.dataset.sleep = (mode || 'OFF').toLowerCase();
+    let t = '';
+    if (mode === 'MINUTES') t = `☾ ${Math.max(1, Math.ceil(left / 60000))} min`;
+    else if (mode === 'END_OF_TRACK') t = '☾ konec skladby';
+    else if (mode === 'END_OF_ALBUM') t = '☾ konec alba';
+    el.sleep.textContent = t;
+    el.sleep.hidden = !t;
+  }
+
+  function sleepSheet() {
+    const opts = [
+      ['MINUTES', 15, 'Za 15 minut'], ['MINUTES', 30, 'Za 30 minut'], ['MINUTES', 45, 'Za 45 minut'],
+      ['MINUTES', 60, 'Za hodinu'], ['MINUTES', 90, 'Za 90 minut'],
+      ['END_OF_TRACK', 0, 'Na konci skladby'], ['END_OF_ALBUM', 0, 'Na konci alba'], ['OFF', 0, 'Vypnout časovač'],
+    ];
+    const nodes = [];
+    if (sleepInfo && sleepInfo.mode !== 'OFF') nodes.push(h('p', 'sheet-text', `Teď: ${el.sleep.textContent.replace('☾ ', '')}`));
+    for (const [mode, minutes, label] of opts) {
+      const b = button('btn sheet-option', 'sleep-set', label);
+      b.lib = { mode, minutes };
+      nodes.push(b);
+    }
+    nodes.push(h('p', 'sheet-text', 'Po vypršení se hudba pozastaví (minutový časovač ji poslední 3 s ztlumí). Přehrát pak pokračuje.'));
+    openSheet('Časovač spánku', nodes);
+  }
+
+  // ------------------------------------------------------- knihovna a úložiště
+  let settingsOpen = false;
+  function librarySettingsSheet(m) {
+    const nodes = [h('p', 'sheet-text', 'Povolené složky s hudbou:')];
+    for (const r of m.roots || []) {
+      const row = h('div', 'settings-root');
+      const text = h('span', 'lib-text');
+      text.append(h('span', 'lib-title', `📁 ${r.name}`));
+      text.append(h('span', 'lib-sub', `${r.trackCount} skladeb${r.lastScanOk === false ? ' · sken nedokončen' : ''}`));
+      const rm = button('btn btn-small', 'root-remove', 'Odebrat');
+      rm.lib = { id: r.id, name: r.name };
+      rm.setAttribute('aria-label', `Odebrat složku ${r.name}`);
+      row.append(text, rm);
+      nodes.push(row);
+    }
+    if (!(m.roots || []).length) nodes.push(h('p', 'sheet-text', 'Zatím žádná.'));
+    nodes.push(button('btn sheet-option', 'pick-folder', 'Přidat složku…'), button('btn sheet-option', 'scan', 'Přeskenovat všechny složky'));
+
+    const scanRow = h('div', 'audio-row');
+    const scanLabel = h('label', null, 'Přeskenovat při spuštění aplikace');
+    const scanOn = h('input');
+    scanOn.type = 'checkbox';
+    scanOn.checked = !!m.scanOnStart;
+    scanOn.setAttribute('aria-label', 'Přeskenovat při spuštění aplikace');
+    scanOn.addEventListener('change', () => send({ cmd: 'library-settings-set', scanOnStart: scanOn.checked }));
+    scanRow.append(scanLabel, scanOn);
+    nodes.push(scanRow);
+
+    const mb = (m.cacheBytes / 1024 / 1024).toLocaleString('cs-CZ', { maximumFractionDigits: 1 });
+    nodes.push(h('p', 'sheet-text', `Náhledy obalů: ${mb} MB (${m.cacheFiles} souborů)`));
+    const limRow = h('div', 'audio-row');
+    const limLabel = h('label', null, 'Limit cache obalů');
+    const lim = h('select');
+    lim.setAttribute('aria-label', 'Limit cache obalů');
+    for (const [v, t] of [[0, 'Bez limitu'], [25, '25 MB'], [50, '50 MB'], [100, '100 MB'], [250, '250 MB']]) {
+      const o = h('option', null, t);
+      o.value = String(v);
+      lim.append(o);
+    }
+    lim.value = String(m.coverLimitMb || 0);
+    lim.addEventListener('change', () => send({ cmd: 'library-settings-set', coverLimitMb: Number(lim.value) }));
+    limRow.append(limLabel, lim);
+    nodes.push(limRow, button('btn sheet-option', 'covers-clear', 'Vymazat náhledy obalů (při dalším skenu se vytvoří znovu)'));
+    openSheet('Knihovna a úložiště', nodes);
+    settingsOpen = true;
+  }
+
   // ------------------------------------------------------------ správce skinů
   let skinsOpen = false;
   function skinsSheet(items) {
@@ -998,7 +1084,14 @@
       try { m = JSON.parse(json); } catch { return; }
       switch (m.type) {
         case 'state': renderState(m); break;
-        case 'position': renderPosition(m.positionMs, m.durationMs); break;
+        case 'position':
+          if (m.sleepMode) sleepInfo = { mode: m.sleepMode, left: m.sleepRemainingMs };
+          renderPosition(m.positionMs, m.durationMs);
+          break;
+        case 'sleep-open': sleepSheet(); break;
+        case 'library-settings':
+          if (m.open || (settingsOpen && !el.sheet.hidden)) librarySettingsSheet(m);
+          break;
         case 'skin': applySkin(m.id, m.href); break;
         case 'message': showMessage(m.text); break;
         case 'scan': renderScan(m); break;

@@ -3,5 +3,10 @@
   "id": "raster",
   "name": "Raster",
   "author": "Old School Player",
-  "version": "0.1.0"
+  "version": "0.1.0",
+  "widget": {
+    "background": "#2b2d2f",
+    "foreground": "#9bbc0f",
+    "accent": "#c7e85a"
+  }
 }

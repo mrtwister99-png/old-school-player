@@ -61,13 +61,36 @@ pub struct Manifest {
     pub version: String,
     pub author: Option<String>,
     pub description: Option<String>,
+    /** Barvy pro nativní widget (`background`, `foreground`, `accent`), volitelné. */
+    pub widget: Option<BTreeMap<String, String>>,
 }
 
 impl Manifest {
     pub fn to_json(&self) -> Value {
         json!({"format": self.format, "id": self.id, "name": self.name, "version": self.version,
-               "author": self.author, "description": self.description})
+               "author": self.author, "description": self.description, "widget": self.widget})
     }
+}
+
+fn is_hex_color(s: &str) -> bool {
+    let h = s.strip_prefix('#').unwrap_or("");
+    (h.len() == 3 || h.len() == 6) && h.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+/// Volitelné barvy widgetu: jen tyto tři klíče a jen barvy #rgb / #rrggbb (widget nepřebírá CSS).
+fn parse_widget(v: &Value) -> Result<Option<BTreeMap<String, String>>, Rejection> {
+    let Some(w) = v.get("widget") else { return Ok(None) };
+    let obj = w.as_object().ok_or_else(|| Rejection::at("bad-manifest", "skin.json", "„widget“ musí být objekt s barvami"))?;
+    let mut out = BTreeMap::new();
+    for (k, val) in obj {
+        if !matches!(k.as_str(), "background" | "foreground" | "accent") {
+            return Err(Rejection::at("bad-manifest", "skin.json", format!("„widget.{k}“ – povolené jsou jen background, foreground, accent")));
+        }
+        let c = val.as_str().filter(|c| is_hex_color(c))
+            .ok_or_else(|| Rejection::at("bad-manifest", "skin.json", format!("„widget.{k}“ musí být barva #rgb nebo #rrggbb")))?;
+        out.insert(k.clone(), c.to_ascii_lowercase());
+    }
+    Ok((!out.is_empty()).then_some(out))
 }
 
 #[derive(Debug, Clone)]
@@ -305,6 +328,7 @@ pub fn parse_manifest(bytes: &[u8], opts: Options) -> Result<Manifest, Rejection
         version,
         author: opt_text(&v, "author", 80)?,
         description: opt_text(&v, "description", 300)?,
+        widget: parse_widget(&v)?,
     })
 }
 

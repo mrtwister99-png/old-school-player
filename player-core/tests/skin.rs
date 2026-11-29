@@ -113,6 +113,10 @@ fn rejects_bad_archives_and_manifests() {
     assert_eq!(code(&m(r#"{"format":1,"id":"abc","name":"x"}"#)), "bad-manifest", "chybí version");
     assert_eq!(code(&m(r#"{"format":1,"id":"abc","name":"x","version":"1 0"}"#)), "bad-manifest");
     assert_eq!(code(&m(r#"{"format":1,"id":"abc","name":"x","version":"1.2.3-beta+5","budouci":true}"#)), "ok", "neznámé klíče se ignorují");
+    assert_eq!(code(&m(r##"{"format":1,"id":"abc","name":"x","version":"1","widget":{"background":"#112233","foreground":"#fff","accent":"#ABCDEF"}}"##)), "ok");
+    assert_eq!(code(&m(r##"{"format":1,"id":"abc","name":"x","version":"1","widget":{"background":"red"}}"##)), "bad-manifest", "jen hex barvy");
+    assert_eq!(code(&m(r##"{"format":1,"id":"abc","name":"x","version":"1","widget":{"font":"#fff"}}"##)), "bad-manifest", "jen tři klíče");
+    assert_eq!(code(&m(r##"{"format":1,"id":"abc","name":"x","version":"1","widget":"#fff"}"##)), "bad-manifest");
 }
 
 #[test]

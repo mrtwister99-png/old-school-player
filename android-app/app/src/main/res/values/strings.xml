@@ -1,4 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Old School Player</string>
+    <string name="widget_small_desc">Přehrát/pauza a název skladby</string>
+    <string name="widget_large_desc">Obal, skladba a ovládání</string>
+    <string name="widget_small_label">Old School Player – malý</string>
+    <string name="widget_large_label">Old School Player – velký</string>
 </resources>

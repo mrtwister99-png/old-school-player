@@ -39,8 +39,26 @@ class App : Application() {
         skins = SkinManager(this)
         library = MusicLibrary(this)
         engine.onPersist = ::saveQueue
+        // Widgety sledují stejný engine; překreslují se jen při změně skladby/stavu/skinu.
+        engine.addListener { cz.osp.player.widget.WidgetUpdater.updateIfChanged(this) }
         restoreQueue()
+        if (library.scanOnStart) library.scanAll()
         main.postDelayed(periodicSave, SAVE_PERIOD_MS)
+    }
+
+    // ------------------------------------------------------- přehrávací služba
+
+    private var controller: com.google.common.util.concurrent.ListenableFuture<androidx.media3.session.MediaController>? = null
+
+    /**
+     * Napojí se na PlaybackService (vytvoří ji), aby hudba spuštěná z widgetu mohla hrát na pozadí
+     * – Media3 službu při hraní povýší do popředí. Spojení drží proces až do jeho konce.
+     */
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    fun connectSession() {
+        if (controller != null) return
+        val token = androidx.media3.session.SessionToken(this, android.content.ComponentName(this, cz.osp.player.playback.PlaybackService::class.java))
+        controller = androidx.media3.session.MediaController.Builder(this, token).buildAsync()
     }
 
     // ------------------------------------------------- uložení fronty a pozice
@@ -70,6 +88,7 @@ class App : Application() {
     /** Obnoví frontu pozastavenou na uložené pozici. Nikdy nezačne hrát sama. */
     private fun restoreQueue() {
         val raw = prefs.getString("queue", null) ?: return
+        engine.restorePending = true
         io.execute {
             runCatching {
                 val o = JSONObject(raw)
@@ -92,11 +111,12 @@ class App : Application() {
                 main.post { engine.restoreQueue(saved, tracks) }
                 Log.i(TAG, "obnovena fronta: ${tracks.size}/${ids.size} skladeb, index $index, pozice ${saved.positionMs} ms")
             }.onFailure { Log.w(TAG, "frontu nelze obnovit", it) }
+            main.post { if (engine.restorePending) engine.finishRestore() } // nic k obnovení
         }
     }
 
     companion object {
         private const val TAG = "OSP-App"
-        private const val SAVE_PERIOD_MS = 10_000L
+        private const val SAVE_PERIOD_MS = 5_000L
     }
 }

@@ -8,6 +8,7 @@ import android.media.AudioManager
 import android.media.AudioTrack
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import cz.osp.player.core.NativeCore
 import cz.osp.player.core.NativeDecoder
@@ -19,6 +20,9 @@ import kotlin.math.pow
 import kotlin.random.Random
 
 enum class Status { IDLE, LOADING, PLAYING, PAUSED, ENDED, ERROR }
+
+/** Časovač spánku. Po vypršení se přehrávání pozastaví (ne ukončí) – play pak pokračuje. */
+enum class SleepMode { OFF, MINUTES, END_OF_TRACK, END_OF_ALBUM }
 
 data class EngineSnapshot(
     val queue: List<Track>,
@@ -37,6 +41,9 @@ data class EngineSnapshot(
     val shuffle: Boolean,
     val repeat: RepeatMode,
     val settings: AudioSettings,
+    val sleepMode: SleepMode = SleepMode.OFF,
+    /** Zbývající čas časovače v minutovém režimu, jinak -1. */
+    val sleepRemainingMs: Long = -1,
 ) {
     val current: Track? get() = queue.getOrNull(index)
 }
@@ -100,6 +107,12 @@ class PlayerEngine(context: Context) {
     /** Pozice, odkud pokračovat, když skladba není načtená (obnovená fronta, chyba). */
     private var resumeMs = 0L
     private var settings: AudioSettings = AudioSettings.load(app)
+    private var sleepMode = SleepMode.OFF
+    private var sleepDeadline = 0L
+
+    /** Nastaví App, dokud se obnovuje uložená fronta (play z widgetu/sluchátek se odloží). */
+    @Volatile var restorePending = false
+    @Volatile private var playAfterRestore = false
     private var settingsVersion = 0
 
     // ---- zapisuje jen přehrávací vlákno (a seek) ----
@@ -121,11 +134,25 @@ class PlayerEngine(context: Context) {
     /** Volá se (na hlavním vlákně, s odstupem) po změně fronty nebo pozice – uložení stavu. */
     @Volatile var onPersist: (() -> Unit)? = null
 
+    /** Odpojení sluchátek (kabel i Bluetooth) → pauza jako od uživatele (po návratu se nerozjede). */
+    private val noisyReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(c: Context?, i: android.content.Intent?) {
+            if (i?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY && synchronized(lock) { wantPlaying }) {
+                Log.i(TAG, "výstup odpojen (becoming noisy) → pauza")
+                pause()
+            }
+        }
+    }
+
     init {
         Thread(::playbackLoop, "osp-playback").apply {
             isDaemon = true
             start()
         }
+        androidx.core.content.ContextCompat.registerReceiver(
+            app, noisyReceiver, android.content.IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
+            androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
     }
 
     // =====================================================================
@@ -139,6 +166,7 @@ class PlayerEngine(context: Context) {
         EngineSnapshot(
             queue.map { it.track }, queueVersion, indexOfUid(currentUid), status, wantPlaying,
             currentPositionMs(), durationMs, sampleRate, channels, error, shuffle, repeat, settings,
+            sleepMode, if (sleepMode == SleepMode.MINUTES) (sleepDeadline - SystemClock.elapsedRealtime()).coerceAtLeast(0) else -1,
         )
     }
 
@@ -207,6 +235,16 @@ class PlayerEngine(context: Context) {
             status = Status.IDLE
             durationMs = entry(currentUid)?.track?.durationMs ?: -1
             resumeMs = saved.positionMs.coerceAtLeast(0)
+        }
+        finishRestore()
+    }
+
+    /** Konec obnovy (i když žádná fronta nebyla): provede odložené play. */
+    fun finishRestore() {
+        restorePending = false
+        if (playAfterRestore) {
+            playAfterRestore = false
+            play()
         }
     }
 
@@ -321,7 +359,13 @@ class PlayerEngine(context: Context) {
     // =====================================================================
 
     fun play() {
-        if (synchronized(lock) { queue.isEmpty() }) return
+        if (synchronized(lock) { queue.isEmpty() }) {
+            if (restorePending) playAfterRestore = true // widget/sluchátka po startu procesu
+            return
+        }
+        synchronized(lock) {
+            if (sleepMode == SleepMode.MINUTES && SystemClock.elapsedRealtime() >= sleepDeadline) sleepMode = SleepMode.OFF
+        }
         runOnMain {
             if (!requestFocus()) {
                 mutate { error = "Systém nepovolil přehrávání (audio focus)" }
@@ -340,6 +384,15 @@ class PlayerEngine(context: Context) {
                 }
             }
         }
+    }
+
+    /** Časovač spánku. [minutes] platí jen pro [SleepMode.MINUTES]. */
+    fun setSleep(mode: SleepMode, minutes: Int = 0) {
+        mutate {
+            sleepMode = if (mode == SleepMode.MINUTES && minutes <= 0) SleepMode.OFF else mode
+            sleepDeadline = SystemClock.elapsedRealtime() + minutes.coerceIn(0, 24 * 60) * 60_000L
+        }
+        Log.i(TAG, "časovač spánku: $mode ${if (mode == SleepMode.MINUTES) "$minutes min" else ""}")
     }
 
     /** Uživatelská pauza: po návratu audio focusu se sama nerozjede. */
@@ -845,7 +898,7 @@ class PlayerEngine(context: Context) {
                 applySettings(s)
 
                 // Začátek crossfadu: jen přirozený konec, známá délka, stejný formát.
-                if (next == null && !fadeChecked) {
+                if (next == null && !fadeChecked && !sleepStopsAtTrackEnd()) {
                     val cf = crossfadeFrames(cur.rate)
                     if (cf > 0 && cur.totalFrames > 0) {
                         val remaining = cur.totalFrames - cur.readFrames
@@ -876,6 +929,14 @@ class PlayerEngine(context: Context) {
                         next = null
                         fadeChecked = false
                         continue
+                    }
+                    if (sleepStopsAfter(cur)) {
+                        if (!isCurrent(job.gen) || !drain(job.gen, s)) {
+                            abortSession(s)
+                            return
+                        }
+                        onSleepStop(job.gen, cur.uid)
+                        return
                     }
                     val nx = openNext(job.gen, cur.uid)
                     if (nx == null) {
@@ -913,7 +974,7 @@ class PlayerEngine(context: Context) {
                     continue
                 }
 
-                scale(buf, n, cur.gain)
+                scale(buf, n, cur.gain * sleepFadeFactor(job.gen))
                 val fading = next
                 if (fading != null) {
                     fading.readExactly(nbuf, n)
@@ -932,6 +993,58 @@ class PlayerEngine(context: Context) {
             cur.close()
             s.release()
         }
+    }
+
+    private fun sleepStopsAtTrackEnd(): Boolean = synchronized(lock) {
+        sleepMode == SleepMode.END_OF_TRACK || sleepMode == SleepMode.END_OF_ALBUM
+    }
+
+    /** Má časovač zastavit po skladbě [cur]? Konec alba = další skladba je z jiného alba (nebo žádná). */
+    private fun sleepStopsAfter(cur: Source): Boolean = synchronized(lock) {
+        when (sleepMode) {
+            SleepMode.END_OF_TRACK -> true
+            SleepMode.END_OF_ALBUM -> {
+                val n = if (repeat == RepeatMode.ONE) cur.uid else nextInOrder(cur.uid, wrap = repeat == RepeatMode.ALL)
+                val nextAlbum = n?.let { entry(it)?.track?.albumId }
+                n == null || n == cur.uid || nextAlbum == null || nextAlbum != cur.track.albumId
+            }
+            else -> false
+        }
+    }
+
+    /** Minutový časovač: posledních 3 s plynule ztišit, pak pozastavit. */
+    private fun sleepFadeFactor(gen: Long): Float {
+        val left = synchronized(lock) {
+            if (sleepMode != SleepMode.MINUTES) return 1f
+            sleepDeadline - SystemClock.elapsedRealtime()
+        }
+        if (left <= 0) {
+            Log.i(TAG, "časovač spánku vypršel → pauza")
+            mutate {
+                if (generation == gen) wantPlaying = false
+                sleepMode = SleepMode.OFF
+            }
+            persistSoon()
+            return 0f
+        }
+        return (left / 3000f).coerceIn(0f, 1f)
+    }
+
+    /** Časovač na konci skladby/alba: pozastaví a připraví další skladbu (play pak pokračuje). */
+    private fun onSleepStop(gen: Long, finishedUid: Long) {
+        Log.i(TAG, "časovač spánku: konec ${synchronized(lock) { sleepMode }} → pauza")
+        mutate {
+            if (generation != gen) return@mutate
+            val n = nextInOrder(finishedUid, wrap = repeat == RepeatMode.ALL)
+            generation++
+            wantPlaying = false
+            sleepMode = SleepMode.OFF
+            status = Status.IDLE
+            if (n != null) currentUid = n
+            resumeMs = 0
+            resetTrackInfo()
+        }
+        persistSoon()
     }
 
     private fun onQueueEnd(gen: Long) {

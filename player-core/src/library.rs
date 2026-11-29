@@ -313,6 +313,11 @@ impl Library {
             "scan_finish" => self.scan_finish(i_arg(args, "rootId")?, i_arg(args, "scanId")?, args["completed"].as_bool().unwrap_or(false), now_arg(args)),
             "covers_needed" => self.covers_needed(),
             "cover_set" => self.cover_set(i_arg(args, "albumId")?, args["found"].as_bool().unwrap_or(false)),
+            "covers_reset" => {
+                // Cache obalů byla smazána: při příštím skenu je vytvořit znovu.
+                let n = self.conn.execute("UPDATE albums SET cover_state = 0", []).map_err(db)?;
+                Ok(json!({"albums": n}))
+            }
             "stats" => self.stats(),
             "tracks" => self.tracks(opt_s(args, "q"), opt_s(args, "sort")),
             "albums" => self.albums(opt_s(args, "q"), opt_s(args, "sort")),

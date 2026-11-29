@@ -171,6 +171,8 @@ fn browsing_albums_artists_folders() {
     lib.call("cover_set", &json!({"albumId": album["id"], "found": true})).unwrap();
     assert_eq!(count(&lib.call("covers_needed", &json!({})).unwrap()), 0);
     assert_eq!(lib.call("albums", &json!({})).unwrap()[0]["cover"], 1);
+    lib.call("covers_reset", &json!({})).unwrap();
+    assert_eq!(count(&lib.call("covers_needed", &json!({})).unwrap()), 1, "po smazání cache se obal hledá znovu");
 }
 
 #[test]

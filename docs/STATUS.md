@@ -1,11 +1,12 @@
 # Stav projektu
 
-_Poslední aktualizace: 2026-11-29 (běh 4)._
+_Poslední aktualizace: 2026-11-29 (běh 5)._
 
 - **Fáze 1 · v0.1 – dokončena** (test na zařízení proveden v běhu 1).
 - **Fáze 2 · v0.2 – dokončena**: knihovna, obaly a playlisty; test na zařízení v běhu 2.
 - **Fáze 3 · v0.3 – dokončena** (dělaná po fázi 4 na pokyn vlastníka): veřejný formát skinů v1, test na zařízení v běhu 4.
-- **Fáze 4 · v0.4 – implementována a otestována na zařízení**, kromě bodů v „Co NEBYLO ověřeno“.
+- **Fáze 4 · v0.4 – dokončena** (přechod mezi formáty ověřen v běhu 5).
+- **Fáze 5 · v0.5 – implementována a otestována na zařízení** (scénář „cesta se zamčeným telefonem“), viz níže.
 
 ## Co je implementováno
 
@@ -40,6 +41,26 @@ skiny Raster a Sleeve, přepnutí skinu za běhu s rollbackem, bezpečný import
   správa složek mezi nimi nejsou.
 - Skiny Raster a Sleeve mají vlastní podobu knihovny (Raster: hustý zelený seznam bez náhledů; Sleeve:
   dlaždice alb s obaly, přehrávač jako lišta dole).
+
+### Fáze 5 (v0.5) – Android pro skutečné používání
+- **Systémové plochy** (Media3 `MediaSessionService` z v0.1, rozšířený): název, interpret, album, obal
+  (velký náhled jako `artworkUri`), předchozí/přehrát/další a **seek** v notifikaci i na zamčené obrazovce.
+- **Výstup a přerušení**: `AUDIO_BECOMING_NOISY` (odpojení kabelových i BT sluchátek) = pauza jako od
+  uživatele (po připojení se nerozjede); dočasná ztráta audio focusu (hovor) = pauza a návrat jen tehdy,
+  když předtím hrálo; trvalá ztráta = pauza. Ztišení řeší systém.
+- **Časovač spánku** (☰ → Časovač spánku…): 15/30/45/60/90 min (posledních 3 s plynulé ztišení), konec
+  skladby, konec alba (= další skladba je z jiného alba nebo není). Po vypršení **pauza** a připravená další
+  skladba; během časovače „konec skladby/alba“ se crossfade nepoužije, aby se konec nerozmazal.
+  Na displeji `.display-sleep` („☾ 14 min“).
+- **Widgety** malý (3×1: přehrát/pauza, název) a velký (4×2: obal, název, interpret, předchozí/přehrát/další).
+  Ovládají stejný engine. Ze skinu jen barvy `skin.json` → `widget` (validátor: jen 3 klíče, jen hex barvy),
+  jinak výchozí. Spuštění z widgetu při neběžícím procesu: napojení na PlaybackService + odložené přehrání
+  do obnovy fronty.
+- **Nastavení „Knihovna a úložiště“**: povolené složky (odebrat, přidat, přeskenovat), přeskenovat při
+  spuštění (výchozí vypnuto), velikost cache obalů, limit (25–250 MB; nad limitem se nejdřív mažou nejstarší
+  velké náhledy) a vymazání (obaly se při dalším skenu vytvoří znovu, `covers_reset`).
+- Průběžné ukládání pozice každých 5 s hraní (dříve 10 s) – ukončení procesu (instalace, systém) ztratí max. ~5 s.
+- Gesta nejsou (zadání je uvádí jako volitelná).
 
 ### Fáze 3 (v0.3) – veřejný formát skinů v1
 - **Jeden validační kontrakt v Rustu** (`player-core/src/skin.rs`) pro aplikaci i nástroje: limity (8 MB ZIP,
@@ -134,6 +155,22 @@ Ovládáno přes `adb` (klepání do UI), čísla z logcatu (`OSP-Library`, `OSP
 
 Časy otevření a hledání jsou nad hotovým indexem; doba prvního skenu je uvedena zvlášť.
 
+### Test fáze 5 na zařízení – „cesta se zamčeným telefonem“ (SM-S938B, API 37, 07:25–07:35)
+| Krok | Výsledek | Jak ověřeno |
+|---|---|---|
+| Spustit hudbu, zamknout | ✅ hraje se zhasnutým displejem | 1 aktivní stopa AudioFlingeru |
+| Notifikace | ✅ MediaStyle, název, interpret, **obal 125×125**, 3 akce, služba v popředí; akce relace vč. SEEK_TO | `dumpsys notification`, `dumpsys media_session` |
+| Zamčená obrazovka | ✅ ovladač s obalem, názvem a interpretem | screenshot |
+| Přeskočit skladbu na zamčené obrazovce | ✅ Sen 4 → Plamen 5 | relace + log |
+| Pauza na zamčené obrazovce | ✅ PAUSED, pozice stojí, **0 aktivních stop** (stav = zvuk) | relace + AudioFlinger |
+| **Odpojit sluchátka** (vlastník) | ✅ pauza; po připojení **nehraje** | log „výstup odpojen (becoming noisy) → pauza“ |
+| **Přerušení hovorem** (vlastník) | ✅ pauza, po hovoru pokračuje | log focus −2 → +1 |
+| Přechod mezi formáty (zbytek fáze 4) | ✅ 44,1 kHz/2 ch ↔ 48 kHz/1 ch: „nový AudioTrack“, pokračuje | log, stopy AudioFlingeru |
+| Časovač „na konci alba“ | ✅ pauza přesně na hranici alb, připravena 1. skladba dalšího alba (21/29) | log + UI |
+| Průběžné uložení pozice + force-stop | ✅ uloženo 9 140 ms po 13 s, obnoveno tam | preference + log |
+| Panel Knihovna a úložiště | ✅ složky, počty, cache 0,1 MB / 40 souborů, limit | screenshot |
+| Obnovení fronty po instalaci (vlastníkův mix) | ✅ obnoveno na 2:55 | log |
+
 ### Test fáze 3 na zařízení (SM-S938B, API 37, 2026-11-29 07:02–07:06)
 Instalace spouštěná záměrem VIEW na ZIP v `Download/OSP-skins` (stejná cesta jako klepnutí v Souborech),
 klepání do UI s kontrolou, že je v popředí přehrávač.
@@ -192,6 +229,13 @@ Kromě toho na počítači (náhled se zkušebními daty) opraveny 4 chyby rozlo
 
 ## Co NEBYLO ověřeno
 
+Fáze 5:
+- **Widgety na domovské obrazovce** – přidat je musí uživatel (viz první úkol na příště).
+- Minutový časovač a „konec skladby“ na zařízení (ověřen „konec alba“, stejná cesta kódu).
+- Limit a vymazání cache obalů na zařízení (implementováno, nespuštěno).
+- Bluetooth vs. kabel zvlášť (vlastník testoval odpojení sluchátek obecně).
+
+
 Fáze 3:
 - Klepnutí na ZIP přímo v aplikaci Soubory a sdílení z jiné aplikace (ověřeno stejným záměrem VIEW z adb;
   filtr pro SEND je v manifestu, ale ručně nevyzkoušen).
@@ -242,7 +286,10 @@ Podrobnosti v [BUILD.md](BUILD.md). Měření: `adb logcat -s OSP-Perf OSP-Libra
 
 ## První úkol na příště
 
-1. Na zařízení ověřit přechod mezi formáty (44,1 → 48 kHz) a repeat ONE (zbylé z fáze 4).
+1. Přidat malý a velký widget na plochu (dlouhý stisk plochy → Widgety → Old School Player), vyzkoušet
+   tlačítka a přepnout skin (barvy) – výsledek zapsat sem. Až potom označit fázi 5 za dokončenou.
 2. Náhledy `preview.png` pro Raster, Sleeve a Deck z testovací knihovny.
-3. Pak **fáze 5 · v0.5 – Android pro skutečné používání** (systémové plochy, sluchátka/BT, přerušení,
-   sleep timer, widget, nastavení).
+3. Pak **fáze 6 · v0.6 – Skiny reagující na hudbu** (`--level` z PCM, VU metr).
+
+Poznámka: vlastník má v nastavení zvuku zapnutý crossfade 3 s a ReplayGain z testů fáze 4 (může vypnout
+v ☰ → Zvuk a přehrávání).

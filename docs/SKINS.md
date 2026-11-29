@@ -40,6 +40,7 @@ ZIP se souborem `skin.json` a `style.css` v kořeni (nebo v jediné složce – 
 | `version` | **verze skinu**, povinná, 1–20 znaků `a-z A-Z 0-9 . - +` (např. `1.2.0`) |
 | `author` | volitelný, max. 80 znaků |
 | `description` | volitelný, max. 300 znaků |
+| `widget` | volitelný (od v0.5): `{"background": "#rrggbb", "foreground": "#rrggbb", "accent": "#rrggbb"}` – jediné, co nativní widget ze skinu přebírá (CSS do widgetu nejde). Jen tyto tři klíče, jen barvy `#rgb`/`#rrggbb`; bez nich výchozí vzhled. |
 
 Neznámé klíče se ignorují (budoucí rozšíření formátu v1 je nerozbijí).
 
@@ -80,7 +81,7 @@ Stejné HTML pro všechny skiny (`ui/index.html`). Části (třídy) jsou stabil
 |---|---|
 | `.player` | kořen; nese stavy a proměnné (níže) |
 | `.artwork` › `.artwork-card` › `.artwork-image`, `.artwork-initial`, `.artwork-title` | obal alba, nebo typografická karta (iniciála + název) |
-| `.display` › `.display-status`, `.display-title` › `.display-title-text`, `.display-artist`, `.display-meta` (`.display-position`, `.display-format`), `.display-time` (`.time-elapsed`, `.time-separator`, `.time-total`) | displej |
+| `.display` › `.display-status`, `.display-title` › `.display-title-text`, `.display-artist`, `.display-meta` (`.display-position`, `.display-format`, `.display-sleep` – časovač spánku), `.display-time` (`.time-elapsed`, `.time-separator`, `.time-total`) | displej |
 | `.timeline` › `.timeline-bar` (posuvník, `role="slider"`) › `.timeline-fill` | průběh a seek |
 | `.transport` › `.btn.btn-prev`, `.btn.btn-play-pause`, `.btn.btn-next`, `.btn.btn-folder` | ovládání; uvnitř `.icon` a `.label`, u play/pause `.icon-play`, `.icon-pause`, `.label-play`, `.label-pause` |
 | `.modes` › `.btn.btn-shuffle`, `.btn.btn-repeat` (› `.repeat-one`) | náhodně / opakování (`aria-pressed`) |
@@ -109,6 +110,7 @@ Stejné HTML pro všechny skiny (`ui/index.html`). Části (třídy) jsou stabil
 | `data-scanning` | `true` během skenu knihovny |
 | `data-seeking` | `true` během tažení po časové ose |
 | `data-sheet` | `open` když je otevřený panel |
+| `data-sleep` | `off`, `minutes`, `end_of_track`, `end_of_album` (časovač spánku) |
 
 Na `<html>`: `data-skin` = id aktivního skinu.
 

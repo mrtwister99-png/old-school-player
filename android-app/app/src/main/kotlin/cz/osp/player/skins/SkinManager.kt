@@ -27,6 +27,8 @@ data class SkinEntry(
     val description: String? = null,
     /** Cesta k náhledu ve WebView, je-li ve skinu. */
     val previewHref: String? = null,
+    /** Barvy widgetu ze skin.json (background, foreground, accent), jsou-li. */
+    val widget: Map<String, String>? = null,
 ) {
     fun toJson(active: Boolean): JSONObject = JSONObject()
         .put("id", id).put("name", name).put("builtin", builtin).put("version", version)
@@ -64,6 +66,7 @@ class SkinManager(context: Context) {
         author = m.optString("author").takeIf { !m.isNull("author") && it.isNotEmpty() },
         description = m.optString("description").takeIf { !m.isNull("description") && it.isNotEmpty() },
         previewHref = preview,
+        widget = m.optJSONObject("widget")?.let { w -> w.keys().asSequence().associateWith { w.getString(it) } },
     )
 
     fun list(): List<SkinEntry> = builtins + installed()

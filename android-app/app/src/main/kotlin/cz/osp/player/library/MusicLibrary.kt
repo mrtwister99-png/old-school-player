@@ -301,6 +301,60 @@ class MusicLibrary(context: Context) {
         } else progress.message ?: "Sken nedokončen"
     }
 
+    // ------------------------------------------------------------ nastavení
+
+    private val settingsPrefs = app.getSharedPreferences("library_settings", Context.MODE_PRIVATE)
+
+    /** Limit cache obalů v MB (0 = bez limitu). */
+    var coverLimitMb: Int
+        get() = settingsPrefs.getInt("coverLimitMb", 0)
+        set(v) {
+            settingsPrefs.edit().putInt("coverLimitMb", v.coerceIn(0, 4096)).apply()
+            scanExecutor.execute { enforceCoverLimit() }
+        }
+
+    /** Přeskenovat povolené složky při každém spuštění aplikace (výchozí vypnuto). */
+    var scanOnStart: Boolean
+        get() = settingsPrefs.getBoolean("scanOnStart", false)
+        set(v) = settingsPrefs.edit().putBoolean("scanOnStart", v).apply()
+
+    data class CacheInfo(val bytes: Long, val files: Int)
+
+    fun coverCacheInfo(): CacheInfo {
+        val files = coversDir.listFiles().orEmpty().filter { it.isFile }
+        return CacheInfo(files.sumOf { it.length() }, files.size)
+    }
+
+    /** Smaže všechny náhledy obalů; při dalším skenu se vytvoří znovu. */
+    fun clearCoverCache() {
+        scanExecutor.execute {
+            coversDir.listFiles().orEmpty().forEach { it.delete() }
+            call("covers_reset")
+            notifyChanged()
+        }
+    }
+
+    /**
+     * Drží cache pod limitem: nejdřív maže nejstarší velké náhledy (přehrávač pak ukáže
+     * typografickou kartu), teprve potom malé. Volá se po skenu a po změně limitu.
+     */
+    private fun enforceCoverLimit() {
+        val limit = coverLimitMb.toLong() * 1024 * 1024
+        if (limit <= 0) return
+        var files = coversDir.listFiles().orEmpty().filter { it.isFile }
+        var total = files.sumOf { it.length() }
+        if (total <= limit) return
+        val order = files.sortedWith(compareBy<File>({ !it.name.endsWith("-l.jpg") }, { it.lastModified() }))
+        var removed = 0
+        for (f in order) {
+            if (total <= limit) break
+            total -= f.length()
+            if (f.delete()) removed++
+        }
+        Log.i(TAG, "cache obalů nad limitem ${coverLimitMb} MB – smazáno $removed souborů")
+        notifyChanged()
+    }
+
     // ---------------------------------------------------------------------- obaly
 
     private fun processCovers(tree: Uri, rootId: Long, folderDocs: Map<String, String>, folderCovers: Map<String, String>) {
@@ -329,6 +383,7 @@ class MusicLibrary(context: Context) {
             call("cover_set", JSONObject().put("albumId", albumId).put("found", ok))
         }
         if (needed.length() > 0) notifyChanged()
+        enforceCoverLimit()
     }
 
     private fun readLimited(s: java.io.InputStream, max: Int): ByteArray? {

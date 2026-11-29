@@ -3,5 +3,10 @@
   "id": "sleeve",
   "name": "Sleeve",
   "author": "Old School Player",
-  "version": "0.1.0"
+  "version": "0.1.0",
+  "widget": {
+    "background": "#f3eee4",
+    "foreground": "#1d1b18",
+    "accent": "#8a2a1a"
+  }
 }

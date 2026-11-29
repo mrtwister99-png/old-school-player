@@ -98,7 +98,8 @@ class MainActivity : ComponentActivity() {
         override fun run() {
             if (resumed && pageReady && engine.snapshot().status == Status.PLAYING) {
                 val s = engine.snapshot()
-                send(JSONObject().put("type", "position").put("positionMs", s.positionMs).put("durationMs", s.durationMs))
+                send(JSONObject().put("type", "position").put("positionMs", s.positionMs).put("durationMs", s.durationMs)
+                    .put("sleepMode", s.sleepMode.name).put("sleepRemainingMs", s.sleepRemainingMs))
             }
             main.postDelayed(this, 250)
         }
@@ -211,6 +212,8 @@ class MainActivity : ComponentActivity() {
         }
         menu.menu.add(0, MENU_AUDIO, 1, "Zvuk a přehrávání…")
         menu.menu.add(0, MENU_SKINS, 2, "Skiny…")
+        menu.menu.add(0, MENU_SLEEP, 3, "Časovač spánku…")
+        menu.menu.add(0, MENU_LIBRARY, 4, "Knihovna a úložiště…")
         menu.menu.add(2, MENU_IMPORT, 100, "Importovat skin (ZIP)…")
         menu.menu.add(2, MENU_STARTER, 101, "Uložit vzor skinu (ZIP)…")
         menu.menu.add(2, MENU_RESET, 102, "Obnovit výchozí skin")
@@ -221,6 +224,8 @@ class MainActivity : ComponentActivity() {
                 MENU_RESET -> resetSkin()
                 MENU_AUDIO -> sendAudioSettings(open = true)
                 MENU_SKINS -> sendSkins(open = true)
+                MENU_SLEEP -> send(JSONObject().put("type", "sleep-open"))
+                MENU_LIBRARY -> sendLibrarySettings(open = true)
                 MENU_STARTER -> saveStarter.launch("muj-skin.zip")
                 else -> skinList.getOrNull(item.itemId - MENU_SKIN_BASE)?.let(::applySkin)
             }
@@ -329,6 +334,20 @@ class MainActivity : ComponentActivity() {
             "queue-remove" -> engine.removeFromQueue(msg.optInt("index", -1))
             "play-next", "add-queue" -> enqueue(msg)
             "audio-get" -> sendAudioSettings(open = false)
+            "sleep-set" -> engine.setSleep(
+                runCatching { cz.osp.player.playback.SleepMode.valueOf(msg.optString("mode", "OFF")) }.getOrDefault(cz.osp.player.playback.SleepMode.OFF),
+                msg.optInt("minutes", 0),
+            )
+            "library-settings" -> sendLibrarySettings(open = false)
+            "library-settings-set" -> {
+                if (msg.has("coverLimitMb")) library.coverLimitMb = msg.optInt("coverLimitMb", 0)
+                if (msg.has("scanOnStart")) library.scanOnStart = msg.optBoolean("scanOnStart", false)
+                sendLibrarySettings(open = false)
+            }
+            "covers-clear" -> {
+                library.clearCoverCache()
+                main.postDelayed({ sendLibrarySettings(open = false) }, 500)
+            }
             "skins-list" -> sendSkins(open = false)
             "skin-use" -> skins.find(msg.optString("id"))?.let(::applySkin)
             "skin-delete" -> confirmDeleteSkin(msg.optString("id"))
@@ -339,6 +358,7 @@ class MainActivity : ComponentActivity() {
             "skin-applied" -> {
                 skins.confirmApplied(msg.optString("id"))
                 sendSkins(open = false)
+                cz.osp.player.widget.WidgetUpdater.update(this) // barvy widgetu podle skinu
             }
             "skin-failed" -> Toast.makeText(this, "Skin se nepodařilo načíst – zůstává původní vzhled", Toast.LENGTH_LONG).show()
             else -> Log.w(TAG, "neznámý povel z UI: ${msg.optString("cmd")}")
@@ -370,6 +390,8 @@ class MainActivity : ComponentActivity() {
             .put("repeat", s.repeat.name.lowercase())
             .put("hasLyrics", cur?.lrcUri != null)
             .put("trackId", cur?.id ?: JSONObject.NULL)
+            .put("sleepMode", s.sleepMode.name)
+            .put("sleepRemainingMs", s.sleepRemainingMs)
 
         if (s.queueVersion != sentQueueVersion) {
             json.put("queue", JSONArray(s.queue.map { it.title }))
@@ -590,6 +612,17 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun sendLibrarySettings(open: Boolean) {
+        io.execute {
+            val roots = runCatching { JSONArray(library.call("roots")) }.getOrElse { JSONArray() }
+            val cache = library.coverCacheInfo()
+            val json = JSONObject().put("type", "library-settings").put("open", open)
+                .put("roots", roots).put("cacheBytes", cache.bytes).put("cacheFiles", cache.files)
+                .put("coverLimitMb", library.coverLimitMb).put("scanOnStart", library.scanOnStart)
+            main.post { send(json) }
+        }
+    }
+
     private fun sendAudioSettings(open: Boolean) {
         send(JSONObject().put("type", "audio").put("open", open).put("settings", engine.snapshot().settings.toJson()))
     }
@@ -654,6 +687,8 @@ class MainActivity : ComponentActivity() {
         private const val MENU_AUDIO = 4
         private const val MENU_SKINS = 5
         private const val MENU_STARTER = 6
+        private const val MENU_SLEEP = 7
+        private const val MENU_LIBRARY = 8
         private const val MENU_SKIN_BASE = 100
 
         /** Metody knihovny, které smí volat webové UI. Sken a správa složek mezi nimi nejsou. */
