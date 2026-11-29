@@ -38,6 +38,10 @@
     sheet: $('.sheet'),
     sheetTitle: $('.sheet-title'),
     sheetBody: $('.sheet-body'),
+    shuffle: $('.btn-shuffle'),
+    repeat: $('.btn-repeat'),
+    lyrics: $('.lyrics'),
+    lyricsList: $('.lyrics-list'),
   };
 
   const STATUS_TEXT = {
@@ -123,7 +127,15 @@
   let last = null;
   let messageTimer = 0;
 
-  function renderPosition(positionMs, durationMs) {
+  let seeking = false;
+  let lastPos = 0;
+  let lastDur = -1;
+  function renderPosition(positionMs, durationMs, force) {
+    lastPos = positionMs;
+    lastDur = durationMs;
+    if (seeking && !force) return;
+    highlightLyric(positionMs);
+    el.bar.setAttribute('aria-valuetext', fmtTime(positionMs));
     el.elapsed.textContent = fmtTime(positionMs);
     el.total.textContent = durationMs > 0 ? fmtTime(durationMs) : '--:--';
     const p = durationMs > 0 ? Math.min(1, Math.max(0, positionMs / durationMs)) : 0;
@@ -137,7 +149,18 @@
       li.dataset.index = String(i);
       const btn = button('queue-button', 'play-index', null, { index: i });
       btn.append(h('span', 'queue-number', String(i + 1).padStart(2, '0')), h('span', 'queue-title', title));
-      li.append(btn);
+      const up = button('queue-tool queue-up', 'queue-move', '▲');
+      up.lib = { from: i, to: i - 1 };
+      up.disabled = i === 0;
+      up.setAttribute('aria-label', `Ve frontě výš: ${title}`);
+      const down = button('queue-tool queue-down', 'queue-move', '▼');
+      down.lib = { from: i, to: i + 1 };
+      down.disabled = i === titles.length - 1;
+      down.setAttribute('aria-label', `Ve frontě níž: ${title}`);
+      const rm = button('queue-tool queue-remove', 'queue-remove', '✕');
+      rm.lib = { index: i };
+      rm.setAttribute('aria-label', `Odebrat z fronty: ${title}`);
+      li.append(btn, up, down, rm);
       return li;
     }));
   }
@@ -147,6 +170,13 @@
     player.dataset.state = s.status;
     player.dataset.want = String(!!s.playWhenReady);
     player.dataset.empty = String(s.count === 0);
+    player.dataset.shuffle = String(!!s.shuffle);
+    player.dataset.repeat = s.repeat || 'off';
+    player.dataset.lyrics = String(!!s.hasLyrics);
+    el.shuffle.setAttribute('aria-pressed', String(!!s.shuffle));
+    el.repeat.setAttribute('aria-pressed', String(s.repeat && s.repeat !== 'off'));
+    el.repeat.setAttribute('aria-label', `Opakování: ${({ off: 'vypnuto', all: 'celá fronta', one: 'jedna skladba' })[s.repeat] || 'vypnuto'}`);
+    if (!s.hasLyrics && player.dataset.view === 'lyrics') setView('player');
 
     const playing = s.status === 'playing' || (s.status === 'loading' && s.playWhenReady);
     el.playPause.setAttribute('aria-label', playing ? 'Pozastavit' : 'Přehrát');
@@ -561,6 +591,7 @@
   }
 
   function closeSheet() {
+    if (editing) { audioSettings = editing; editing = null; }
     el.sheet.hidden = true;
     delete player.dataset.sheet;
   }
@@ -586,7 +617,11 @@
 
   async function trackSheet(t) {
     const lists = await lib('playlists');
-    const nodes = [h('p', 'sheet-text', 'Přidat do playlistu:')];
+    const pn = button('btn sheet-option', 'play-next', 'Přehrát jako další');
+    pn.lib = { ids: [t.id] };
+    const aq = button('btn sheet-option', 'add-queue', 'Přidat na konec fronty');
+    aq.lib = { ids: [t.id] };
+    const nodes = [pn, aq, h('p', 'sheet-text', 'Přidat do playlistu:')];
     for (const p of lists) {
       const b = button('btn sheet-option', 'pl-add', p.name);
       b.lib = { playlistId: p.id, trackId: t.id, name: p.name };
@@ -618,6 +653,7 @@
       switch (a) {
         case 'play-index': send({ cmd: a, index: Number(btn.dataset.index) }); break;
         case 'view': setView(btn.dataset.view); break;
+        case 'audio-open': openAudioSheet(); break;
         case 'tab': openTab(btn.dataset.tab); break;
         case 'lib-back': back(); break;
         case 'lib-open': push({ ...d.page, actions: pageActions(d.page) }); break;
@@ -672,6 +708,14 @@
           await loadPage();
           break;
         case 'root-remove': send({ cmd: 'root-remove', id: d.id, name: d.name }); break;
+        case 'queue-move': send({ cmd: a, from: d.from, to: d.to }); break;
+        case 'queue-remove': send({ cmd: a, index: d.index }); break;
+        case 'play-next':
+        case 'add-queue':
+          send({ cmd: a, ids: d.ids });
+          closeSheet();
+          break;
+        case 'lyric-seek': send({ cmd: 'seek', ms: d.t }); break;
         case 'sheet-close': closeSheet(); break;
         default: send({ cmd: a }); // play-pause, next, prev, pick-folder, scan, scan-cancel
       }
@@ -706,12 +750,202 @@
     }
   }
 
+  // ------------------------------------------------------------- časová osa
+  // Tažení po ose jen posouvá náhled; seek se pošle až po puštění (jeden přesný seek).
+  function fractionAt(e) {
+    const r = el.bar.getBoundingClientRect();
+    return Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
+  }
+  function previewSeek(f) {
+    if (!(lastDur > 0)) return;
+    const ms = Math.round(f * lastDur);
+    player.style.setProperty('--progress', f.toFixed(4));
+    el.elapsed.textContent = fmtTime(ms);
+    return ms;
+  }
+  el.bar.addEventListener('pointerdown', (e) => {
+    if (!(lastDur > 0)) return;
+    seeking = true;
+    player.dataset.seeking = 'true';
+    el.bar.setPointerCapture(e.pointerId);
+    previewSeek(fractionAt(e));
+  });
+  el.bar.addEventListener('pointermove', (e) => { if (seeking) previewSeek(fractionAt(e)); });
+  const endSeek = (e, commit) => {
+    if (!seeking) return;
+    seeking = false;
+    delete player.dataset.seeking;
+    if (commit) {
+      const ms = previewSeek(fractionAt(e));
+      if (ms != null) send({ cmd: 'seek', ms });
+    } else {
+      renderPosition(lastPos, lastDur, true);
+    }
+  };
+  el.bar.addEventListener('pointerup', (e) => endSeek(e, true));
+  el.bar.addEventListener('pointercancel', (e) => endSeek(e, false));
+  el.bar.addEventListener('keydown', (e) => {
+    if (!(lastDur > 0)) return;
+    const step = e.key === 'ArrowRight' ? 5000 : e.key === 'ArrowLeft' ? -5000 : 0;
+    if (!step) return;
+    e.preventDefault();
+    send({ cmd: 'seek', ms: Math.max(0, Math.min(lastDur, lastPos + step)) });
+  });
+
+  // ------------------------------------------------------------------- text
+  let lyricLines = [];
+  let lyricCurrent = -1;
+  function renderLyrics(lines) {
+    lyricLines = lines;
+    lyricCurrent = -1;
+    el.lyricsList.replaceChildren(...lines.map((l, i) => {
+      const li = h('li', 'lyrics-item');
+      li.dataset.index = String(i);
+      const b = button('lyrics-line', 'lyric-seek', l.text || '♪');
+      b.lib = { t: l.t };
+      b.setAttribute('aria-label', `${fmtTime(l.t)} ${l.text || 'mezihra'} – přeskočit sem`);
+      li.append(b);
+      return li;
+    }));
+    highlightLyric(lastPos);
+  }
+  function highlightLyric(ms) {
+    if (!lyricLines.length) return;
+    let i = -1;
+    for (let k = 0; k < lyricLines.length && lyricLines[k].t <= ms; k++) i = k;
+    if (i === lyricCurrent) return;
+    const items = el.lyricsList.children;
+    if (lyricCurrent >= 0 && items[lyricCurrent]) items[lyricCurrent].removeAttribute('aria-current');
+    lyricCurrent = i;
+    if (i >= 0 && items[i]) {
+      items[i].setAttribute('aria-current', 'true');
+      // Posunout jen seznam textu, nikdy celou stránku.
+      const box = el.lyrics;
+      if (box.scrollHeight > box.clientHeight + 1) {
+        box.scrollTop = Math.max(0, items[i].offsetTop - box.offsetTop - box.clientHeight / 3);
+      }
+    }
+  }
+
+  // ------------------------------------------------------------ nastavení zvuku
+  let audioSettings = null;
+  let audioTimer = 0;
+  const BAND_LABELS = ['31', '62', '125', '250', '500', '1k', '2k', '4k', '8k', '16k'];
+  const PRESET_LABELS = { flat: 'Plochý', bass: 'Basy', treble: 'Výšky', voice: 'Hlas', loudness: 'Loudness', warm: 'Teplý', custom: 'Vlastní' };
+
+  // Odesílá vždy objekt, který panel právě upravuje (ne poslední odpověď nativní strany).
+  let editing = null;
+  function pushAudio() {
+    clearTimeout(audioTimer);
+    const st = editing;
+    audioTimer = setTimeout(() => send({ cmd: 'audio-set', settings: st }), 120);
+  }
+
+  function rangeInput(min, max, step, value, label) {
+    const r = h('input');
+    r.type = 'range';
+    r.min = String(min);
+    r.max = String(max);
+    r.step = String(step);
+    r.value = String(value);
+    r.setAttribute('aria-label', label);
+    return r;
+  }
+
+  function openAudioSheet() {
+    if (!audioSettings) { send({ cmd: 'audio-get' }); return; }
+    const st = JSON.parse(JSON.stringify(audioSettings));
+    editing = st;
+    const nodes = [];
+
+    // Crossfade
+    const cfRow = h('div', 'audio-row');
+    const cfLabel = h('label');
+    const cfText = () => (st.crossfadeMs ? `Prolínání skladeb: ${st.crossfadeMs / 1000} s` : 'Prolínání skladeb: vypnuto');
+    cfLabel.textContent = cfText();
+    const cf = rangeInput(0, 10, 1, Math.round(st.crossfadeMs / 1000), 'Prolínání skladeb v sekundách');
+    cf.addEventListener('input', () => { st.crossfadeMs = Number(cf.value) * 1000; cfLabel.textContent = cfText(); pushAudio(); });
+    cfRow.append(cfLabel, cf);
+    nodes.push(cfRow);
+
+    // ReplayGain
+    const rgRow = h('div', 'audio-row');
+    const rgLabel = h('label', null, 'Vyrovnání hlasitosti (ReplayGain)');
+    const rg = h('select');
+    rg.setAttribute('aria-label', 'Vyrovnání hlasitosti');
+    for (const [v, t] of [['off', 'Vypnuto'], ['track', 'Podle skladby'], ['album', 'Podle alba']]) {
+      const o = h('option', null, t);
+      o.value = v;
+      rg.append(o);
+    }
+    rg.value = st.replayGain;
+    rg.addEventListener('change', () => { st.replayGain = rg.value; pushAudio(); });
+    rgRow.append(rgLabel, rg);
+    nodes.push(rgRow);
+
+    // EQ
+    const eqRow = h('div', 'audio-row');
+    const eqLabel = h('label', null, 'Ekvalizér');
+    const eqOn = h('input');
+    eqOn.type = 'checkbox';
+    eqOn.checked = !!st.eqEnabled;
+    eqOn.setAttribute('aria-label', 'Zapnout ekvalizér');
+    const preset = h('select');
+    preset.setAttribute('aria-label', 'Předvolba ekvalizéru');
+    for (const k of [...Object.keys(st.presets), 'custom']) {
+      const o = h('option', null, PRESET_LABELS[k] || k);
+      o.value = k;
+      preset.append(o);
+    }
+    preset.value = st.eqPreset in st.presets ? st.eqPreset : 'custom';
+    eqRow.append(eqLabel, eqOn, preset);
+    nodes.push(eqRow);
+
+    const grid = h('div', 'audio-eq');
+    const sliders = st.eqGainsDb.map((g, i) => {
+      const box = h('div', 'audio-band');
+      const r = rangeInput(-12, 12, 1, g, `${BAND_LABELS[i]} Hz, zisk v dB`);
+      const val = h('span', 'audio-band-value', `${g > 0 ? '+' : ''}${g}`);
+      r.addEventListener('input', () => {
+        st.eqGainsDb[i] = Number(r.value);
+        val.textContent = `${r.value > 0 ? '+' : ''}${r.value}`;
+        st.eqPreset = 'custom';
+        preset.value = 'custom';
+        pushAudio();
+      });
+      box.append(h('span', null, BAND_LABELS[i]), r, val);
+      grid.append(box);
+      return { r, val };
+    });
+    nodes.push(grid);
+
+    const preRow = h('div', 'audio-row');
+    const preLabel = h('label', null, `Předzesílení EQ: ${st.eqPreampDb} dB`);
+    const pre = rangeInput(-12, 6, 1, st.eqPreampDb, 'Předzesílení ekvalizéru v dB');
+    pre.addEventListener('input', () => { st.eqPreampDb = Number(pre.value); preLabel.textContent = `Předzesílení EQ: ${pre.value} dB`; pushAudio(); });
+    preRow.append(preLabel, pre);
+    nodes.push(preRow);
+
+    eqOn.addEventListener('change', () => { st.eqEnabled = eqOn.checked; pushAudio(); });
+    preset.addEventListener('change', () => {
+      if (preset.value === 'custom') return;
+      st.eqPreset = preset.value;
+      st.eqGainsDb = [...st.presets[preset.value]];
+      sliders.forEach((s2, i) => { s2.r.value = String(st.eqGainsDb[i]); s2.val.textContent = `${st.eqGainsDb[i] > 0 ? '+' : ''}${st.eqGainsDb[i]}`; });
+      pushAudio();
+    });
+
+    nodes.push(h('p', 'sheet-text', 'Nastavení patří přehrávači – skin zvuk nemění. Proti přebuzení chrání limiter.'));
+    openSheet('Zvuk a přehrávání', nodes);
+  }
+
   window.osp = {
     /** Systémové „Zpět“: vrací true, pokud ho UI zpracovalo (jinak se aplikace zavře). */
     back() {
       if (!el.sheet.hidden) { closeSheet(); return true; }
       if (player.dataset.view === 'library' && stack.length > 1) { back(); return true; }
       if (player.dataset.view === 'library' && last && last.count) { setView('player'); return true; }
+      if (player.dataset.view === 'lyrics') { setView('player'); return true; }
       return false;
     },
     receive(json) {
@@ -723,6 +957,12 @@
         case 'skin': applySkin(m.id, m.href); break;
         case 'message': showMessage(m.text); break;
         case 'scan': renderScan(m); break;
+        case 'lyrics': renderLyrics(m.lines || []); break;
+        case 'audio':
+          // Během úprav v panelu platí hodnoty z panelu; odpověď nativní strany je nepřepíše.
+          if (!editing || el.sheet.hidden) audioSettings = m.settings;
+          if (m.open) openAudioSheet();
+          break;
         case 'library-changed':
           if (libStarted && el.sheet.hidden) {
             clearTimeout(refreshTimer);

@@ -222,3 +222,29 @@ fn migrations_are_idempotent() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn replaygain_and_lyrics_link() {
+    let m = read_meta(File::open(fx("replaygain.mp3")).unwrap());
+    assert_eq!(m.rg_track_gain, Some(-7.25));
+    assert_eq!(m.rg_track_peak, Some(0.988));
+    assert_eq!(m.rg_album_gain, Some(-6.1));
+    assert_eq!(oldschool_core::library::parse_rg_number("+1,5 dB"), Some(1.5));
+
+    let mut lib = Library::open_in_memory().unwrap();
+    let root = lib.call("root_add", &json!({"uri": "content://t", "name": "T"})).unwrap()["id"].as_i64().unwrap();
+    let scan_id = lib.call("scan_begin", &json!({"rootId": root})).unwrap()["scanId"].as_i64().unwrap();
+    let a = json!({"uri": "content://t/rg", "rootId": root, "scanId": scan_id, "size": 1, "mtime": 1,
+                   "folder": "", "fileName": "replaygain.mp3", "ext": "mp3", "lrcUri": "content://t/rg.lrc"});
+    lib.scan_upsert(&a, &m).unwrap();
+    lib.call("scan_finish", &json!({"rootId": root, "scanId": scan_id, "completed": true})).unwrap();
+    let id = lib.call("tracks", &json!({})).unwrap()[0]["id"].as_i64().unwrap();
+    let t = &lib.call("tracks_by_ids", &json!({"ids": [id]})).unwrap()[0];
+    assert!((t["rgTrackGain"].as_f64().unwrap() + 7.25).abs() < 1e-4);
+    assert_eq!(t["lrcUri"], "content://t/rg.lrc");
+
+    let text = std::fs::read_to_string(fx("replaygain.lrc")).unwrap();
+    let lines = lib.call("parse_lrc", &json!({"text": text})).unwrap();
+    assert_eq!(lines[1]["t"], 500);
+    assert_eq!(lines[1]["text"], "Polovina");
+}

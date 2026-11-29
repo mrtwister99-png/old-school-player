@@ -9,16 +9,21 @@ import android.media.AudioTrack
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import cz.osp.player.core.NativeCore
 import cz.osp.player.core.NativeDecoder
+import cz.osp.player.core.NativeDsp
 import cz.osp.player.library.Track
 import java.io.IOException
 import java.util.concurrent.CopyOnWriteArraySet
+import kotlin.math.pow
+import kotlin.random.Random
 
 enum class Status { IDLE, LOADING, PLAYING, PAUSED, ENDED, ERROR }
 
 data class EngineSnapshot(
     val queue: List<Track>,
     val queueVersion: Int,
+    /** Index skladby, která je právě SLYŠET (ne ta, která se už zapisuje do bufferu). */
     val index: Int,
     val status: Status,
     /** Úmysl hrát (uživatel dal play a nedal pauzu). */
@@ -29,6 +34,9 @@ data class EngineSnapshot(
     val sampleRate: Int,
     val channels: Int,
     val error: String?,
+    val shuffle: Boolean,
+    val repeat: RepeatMode,
+    val settings: AudioSettings,
 ) {
     val current: Track? get() = queue.getOrNull(index)
 }
@@ -36,12 +44,20 @@ data class EngineSnapshot(
 /**
  * Jediný vlastník stavu přehrávání v procesu.
  *
- * - Dekódování: Rust ([NativeDecoder]); výstup: [AudioTrack] na vlastním vlákně „osp-playback“.
- * - Vlákno vzniká jednou za život procesu; Activity/WebView/služba ho nikdy nevytvářejí znovu.
- * - Ruční přepnutí skladby zvýší [generation]; smyčka to pozná, zahodí čekající audio
- *   (pause + flush) a otevře novou skladbu.
- * - Přirozený konec: smyčka nechá AudioTrack dohrát vše zapsané (stop + čekání na hlavu
- *   přehrávání), teprve potom přejde na další skladbu – poslední tón se nesežere.
+ * Přehrávací vlákno „osp-playback“ vede *relaci*: jeden [AudioTrack] pro navazující skladby
+ * stejného formátu (frekvence + kanály). Na konci skladby se další dekodér otevře hned a jeho
+ * vzorky se zapisují bez přerušení → gapless (dekodér sám ořezává zpoždění/vycpávku enkodéru).
+ * Do bufferu se tak zapisuje dopředu; *slyšitelná* skladba, pozice i notifikace se přepnou až
+ * ve chvíli, kdy hlava přehrávání AudioTracku překročí hranici (seznam [Segment]ů).
+ *
+ * Chování podle zadání fáze 4:
+ * - Ruční změna skladby a seek: okamžitě, čekající audio se zahodí (pause + flush), bez crossfadu.
+ * - Crossfade (výchozí vypnutý): jen u přirozeného konce, mezi skladbami stejného formátu se
+ *   známou délkou. Při jiném formátu se přechod udělá klasicky (nový AudioTrack = krátká mezera).
+ * - Seek během crossfadu crossfade zruší (seek je ruční změna).
+ * - Repeat ONE opakuje skladbu (gapless smyčka), ALL se na konci vrátí na začátek pořadí.
+ * - Fronta je kopie; změny fronty za běhu nepřeruší hrající skladbu. Pokud už je další skladba
+ *   zapsaná v bufferu (posledních ~0,25 s, nebo během crossfadu), dohraje se i po změně fronty.
  *
  * Veřejné metody jsou bezpečné z libovolného vlákna. Posluchači se volají na hlavním vlákně.
  */
@@ -50,23 +66,28 @@ class PlayerEngine(context: Context) {
         fun onEngineChanged()
     }
 
+    /** Položka fronty; [uid] je stabilní při přesunech. */
+    private class Entry(val uid: Long, val track: Track)
+
     private val app = context.applicationContext
     private val main = Handler(Looper.getMainLooper())
     private val lock = Object()
     private val listeners = CopyOnWriteArraySet<Listener>()
     private val audioManager = app.getSystemService(AudioManager::class.java)
-
     private val audioAttributes = AudioAttributes.Builder()
         .setUsage(AudioAttributes.USAGE_MEDIA)
         .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
         .build()
 
     // ---- stav chráněný zámkem `lock` ----
-    private var queue: List<Track> = emptyList()
+    private var queue = ArrayList<Entry>()
+    private var order = ArrayList<Long>() // pořadí přehrávání (uid); při shuffle zamíchané
+    private var nextUid = 1L
     private var queueVersion = 0
-    private var index = -1
+    private var currentUid = -1L // slyšitelná skladba
     private var generation = 0L
     private var loadPending = false
+    private var loadStartMs = 0L
     private var wantPlaying = false
     private var status = Status.IDLE
     private var error: String? = null
@@ -74,8 +95,14 @@ class PlayerEngine(context: Context) {
     private var channels = 0
     private var durationMs = -1L
     private var consecutiveErrors = 0
+    private var shuffle = false
+    private var repeat = RepeatMode.OFF
+    /** Pozice, odkud pokračovat, když skladba není načtená (obnovená fronta, chyba). */
+    private var resumeMs = 0L
+    private var settings: AudioSettings = AudioSettings.load(app)
+    private var settingsVersion = 0
 
-    // ---- zapisuje jen přehrávací vlákno ----
+    // ---- zapisuje jen přehrávací vlákno (a seek) ----
     @Volatile private var positionMs = 0L
 
     // ---- audio focus (hlavní vlákno) ----
@@ -84,12 +111,15 @@ class PlayerEngine(context: Context) {
     private val focusRequest: AudioFocusRequest by lazy {
         AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
             .setAudioAttributes(audioAttributes)
-            .setWillPauseWhenDucked(false) // ztišení řeší systém
+            .setWillPauseWhenDucked(false)
             .setOnAudioFocusChangeListener(::onFocusChange, main)
             .build()
     }
 
     private var publishScheduled = false
+
+    /** Volá se (na hlavním vlákně, s odstupem) po změně fronty nebo pozice – uložení stavu. */
+    @Volatile var onPersist: (() -> Unit)? = null
 
     init {
         Thread(::playbackLoop, "osp-playback").apply {
@@ -99,7 +129,7 @@ class PlayerEngine(context: Context) {
     }
 
     // =====================================================================
-    // Veřejné API
+    // Veřejné API – stav
     // =====================================================================
 
     fun addListener(l: Listener) = listeners.add(l)
@@ -107,29 +137,188 @@ class PlayerEngine(context: Context) {
 
     fun snapshot(): EngineSnapshot = synchronized(lock) {
         EngineSnapshot(
-            queue, queueVersion, index, status, wantPlaying, currentPositionMs(), durationMs,
-            sampleRate, channels, error,
+            queue.map { it.track }, queueVersion, indexOfUid(currentUid), status, wantPlaying,
+            currentPositionMs(), durationMs, sampleRate, channels, error, shuffle, repeat, settings,
         )
     }
 
-    fun currentPositionMs(): Long {
-        val p = positionMs
-        val d = durationMs
-        return if (d > 0) p.coerceAtMost(d) else p
+    fun currentPositionMs(): Long = synchronized(lock) {
+        val loaded = status == Status.PLAYING || status == Status.PAUSED || status == Status.LOADING
+        val p = if (loaded) positionMs else resumeMs
+        if (durationMs > 0) p.coerceIn(0, durationMs) else p.coerceAtLeast(0)
     }
 
+    data class PersistedQueue(
+        val trackIds: List<Long>,
+        val index: Int,
+        val positionMs: Long,
+        val shuffle: Boolean,
+        val repeat: RepeatMode,
+        val orderIndexes: List<Int>,
+    )
+
+    /** Pro uložení: id skladeb, index, pozice, shuffle, repeat, pořadí. */
+    fun persistState(): PersistedQueue = synchronized(lock) {
+        PersistedQueue(
+            trackIds = queue.mapNotNull { it.track.id },
+            index = indexOfUid(currentUid).coerceAtLeast(0),
+            positionMs = currentPositionMs(),
+            shuffle = shuffle,
+            repeat = repeat,
+            orderIndexes = order.mapNotNull { uid -> queue.indexOfFirst { it.uid == uid }.takeIf { it >= 0 } },
+        )
+    }
+
+    // =====================================================================
+    // Veřejné API – fronta
+    // =====================================================================
+
     /** Nahradí frontu. Nic nezačne hrát samo. */
-    fun setQueue(tracks: List<Track>) = mutate {
-        queue = tracks
-        queueVersion++
-        index = if (tracks.isEmpty()) -1 else 0
-        generation++
-        loadPending = false
-        wantPlaying = false
-        status = Status.IDLE
-        error = null
-        resetTrackInfo()
-    }.also { runOnMain { abandonFocus() } }
+    fun setQueue(tracks: List<Track>, startIndex: Int = 0) {
+        mutate {
+            queue = ArrayList(tracks.map { Entry(nextUid++, it) })
+            currentUid = queue.getOrNull(startIndex.coerceIn(0, (queue.size - 1).coerceAtLeast(0)))?.uid ?: -1
+            rebuildOrder(keepCurrentFirst = true)
+            queueVersion++
+            generation++
+            loadPending = false
+            wantPlaying = false
+            status = Status.IDLE
+            error = null
+            resumeMs = 0
+            resetTrackInfo()
+        }
+        runOnMain { abandonFocus() }
+        persistSoon()
+    }
+
+    /** Obnoví uloženou frontu po startu aplikace – pozastavenou, bez přehrávání. */
+    fun restoreQueue(saved: PersistedQueue, tracks: List<Track>) {
+        mutate {
+            if (queue.isNotEmpty()) return@mutate // mezitím už uživatel něco spustil
+            queue = ArrayList(tracks.map { Entry(nextUid++, it) })
+            shuffle = saved.shuffle
+            repeat = saved.repeat
+            order = if (saved.shuffle && saved.orderIndexes.size == queue.size && saved.orderIndexes.toSet() == queue.indices.toSet()) {
+                ArrayList(saved.orderIndexes.map { queue[it].uid })
+            } else ArrayList(queue.map { it.uid })
+            currentUid = queue.getOrNull(saved.index)?.uid ?: queue.firstOrNull()?.uid ?: -1
+            queueVersion++
+            status = Status.IDLE
+            durationMs = entry(currentUid)?.track?.durationMs ?: -1
+            resumeMs = saved.positionMs.coerceAtLeast(0)
+        }
+    }
+
+    /** Vloží skladby hned za právě hrající (i v pořadí shuffle). */
+    fun playNext(tracks: List<Track>) {
+        mutate {
+            if (tracks.isEmpty()) return@mutate
+            val entries = tracks.map { Entry(nextUid++, it) }
+            val qi = indexOfUid(currentUid)
+            queue.addAll(if (qi < 0) queue.size else qi + 1, entries)
+            val oi = order.indexOf(currentUid)
+            order.addAll(if (oi < 0) order.size else oi + 1, entries.map { it.uid })
+            if (currentUid < 0) currentUid = entries.first().uid
+            queueVersion++
+        }
+        persistSoon()
+    }
+
+    /** Přidá skladby na konec fronty. */
+    fun addToQueue(tracks: List<Track>) {
+        mutate {
+            if (tracks.isEmpty()) return@mutate
+            val entries = tracks.map { Entry(nextUid++, it) }
+            queue.addAll(entries)
+            if (shuffle) {
+                val oi = order.indexOf(currentUid).coerceAtLeast(0)
+                for (e in entries) order.add(Random.nextInt(oi + 1, order.size + 1), e.uid)
+            } else {
+                order.addAll(entries.map { it.uid })
+            }
+            if (currentUid < 0) currentUid = entries.first().uid
+            queueVersion++
+        }
+        persistSoon()
+    }
+
+    /** Přesune položku fronty. Hrající skladba hraje dál. */
+    fun moveInQueue(from: Int, to: Int) {
+        mutate {
+            if (from !in queue.indices) return@mutate
+            val e = queue.removeAt(from)
+            queue.add(to.coerceIn(0, queue.size), e)
+            if (!shuffle) order = ArrayList(queue.map { it.uid })
+            queueVersion++
+        }
+        persistSoon()
+    }
+
+    /** Odebere položku. Odebrání hrající skladby přejde na další (stav hraje/pauza zůstane). */
+    fun removeFromQueue(i: Int) {
+        mutate {
+            val e = queue.getOrNull(i) ?: return@mutate
+            val wasCurrent = e.uid == currentUid
+            val target = if (wasCurrent) nextInOrder(e.uid, wrap = repeat == RepeatMode.ALL) ?: previousInOrder(e.uid) else null
+            queue.removeAt(i)
+            order.remove(e.uid)
+            queueVersion++
+            if (!wasCurrent) return@mutate
+            when {
+                target == null -> {
+                    currentUid = -1
+                    generation++
+                    loadPending = false
+                    wantPlaying = false
+                    status = Status.IDLE
+                    resetTrackInfo()
+                }
+                status == Status.IDLE || status == Status.ENDED || status == Status.ERROR -> {
+                    currentUid = target
+                    resumeMs = 0
+                    resetTrackInfo()
+                }
+                else -> startTrack(target, 0)
+            }
+        }
+        persistSoon()
+    }
+
+    fun setShuffle(on: Boolean) {
+        mutate {
+            if (shuffle == on) return@mutate
+            shuffle = on
+            rebuildOrder(keepCurrentFirst = true)
+            queueVersion++
+        }
+        persistSoon()
+    }
+
+    fun setRepeat(mode: RepeatMode) {
+        mutate { repeat = mode }
+        persistSoon()
+    }
+
+    fun cycleRepeat() = setRepeat(
+        when (synchronized(lock) { repeat }) {
+            RepeatMode.OFF -> RepeatMode.ALL
+            RepeatMode.ALL -> RepeatMode.ONE
+            RepeatMode.ONE -> RepeatMode.OFF
+        },
+    )
+
+    fun updateSettings(s: AudioSettings) {
+        mutate {
+            settings = s
+            settingsVersion++
+        }
+        AudioSettings.save(app, s)
+    }
+
+    // =====================================================================
+    // Veřejné API – přehrávání
+    // =====================================================================
 
     fun play() {
         if (synchronized(lock) { queue.isEmpty() }) return
@@ -142,8 +331,11 @@ class PlayerEngine(context: Context) {
                 if (queue.isEmpty()) return@mutate
                 wantPlaying = true
                 when (status) {
-                    Status.ENDED -> startTrack(0)
-                    Status.IDLE, Status.ERROR -> startTrack(index.coerceAtLeast(0))
+                    Status.ENDED -> startTrack(order.firstOrNull() ?: queue.first().uid, 0)
+                    Status.IDLE, Status.ERROR -> {
+                        val uid = if (indexOfUid(currentUid) >= 0) currentUid else (order.firstOrNull() ?: queue.first().uid)
+                        startTrack(uid, resumeMs)
+                    }
                     else -> Unit
                 }
             }
@@ -154,6 +346,7 @@ class PlayerEngine(context: Context) {
     fun pause() {
         runOnMain { resumeOnFocusGain = false }
         mutate { wantPlaying = false }
+        persistSoon()
     }
 
     fun togglePlayPause() {
@@ -162,45 +355,102 @@ class PlayerEngine(context: Context) {
     }
 
     fun playIndex(i: Int) {
-        if (synchronized(lock) { i !in queue.indices }) return
-        mutate { startTrack(i) }
+        val uid = synchronized(lock) { queue.getOrNull(i)?.uid } ?: return
+        mutate { startTrack(uid, 0) }
         play()
     }
 
-    /** Přepne skladbu a zachová stav hraje/pauza. */
+    /** Přepne skladbu a zachová stav hraje/pauza (pro MediaSession). */
     fun skipTo(i: Int) = mutate {
-        if (i in queue.indices) startTrack(i)
+        queue.getOrNull(i)?.let { startTrack(it.uid, 0) }
     }
 
     fun next() = mutate {
-        if (index + 1 in queue.indices) startTrack(index + 1)
+        val n = nextInOrder(currentUid, wrap = repeat != RepeatMode.OFF) ?: return@mutate
+        startTrack(n, 0)
     }
 
     /** Po víc než 3 s skladby skočí na začátek, jinak na předchozí. */
     fun previous() = mutate {
         if (queue.isEmpty()) return@mutate
-        if (currentPositionMs() > 3000 || index <= 0) startTrack(index.coerceAtLeast(0))
-        else startTrack(index - 1)
+        val p = if (positionOf() > 3000) null else previousInOrder(currentUid)
+        startTrack(p ?: currentUid.takeIf { indexOfUid(it) >= 0 } ?: queue.first().uid, 0)
+    }
+
+    /** Přesný seek v aktuální skladbě. Při pauze zůstane pozastaveno na nové pozici. */
+    fun seekTo(ms: Long) {
+        mutate {
+            if (indexOfUid(currentUid) < 0) return@mutate
+            val target = if (durationMs > 0) ms.coerceIn(0, durationMs) else ms.coerceAtLeast(0)
+            if (status == Status.IDLE || status == Status.ENDED || status == Status.ERROR) {
+                resumeMs = target
+                if (status == Status.ENDED) status = Status.IDLE
+            } else {
+                startTrack(currentUid, target)
+            }
+            positionMs = target
+        }
+        persistSoon()
     }
 
     // =====================================================================
-    // Interní stav
+    // Interní stav (volat pod zámkem)
     // =====================================================================
 
-    /** Volat pod zámkem. Zneplatní aktuální skladbu a požádá smyčku o načtení [i]. */
-    private fun startTrack(i: Int) {
-        index = i
+    private fun positionOf(): Long =
+        if (status == Status.PLAYING || status == Status.PAUSED || status == Status.LOADING) positionMs else resumeMs
+
+    private fun indexOfUid(uid: Long) = queue.indexOfFirst { it.uid == uid }
+
+    private fun entry(uid: Long) = queue.firstOrNull { it.uid == uid }
+
+    private fun rebuildOrder(keepCurrentFirst: Boolean) {
+        if (!shuffle) {
+            order = ArrayList(queue.map { it.uid })
+            return
+        }
+        val hasCurrent = keepCurrentFirst && indexOfUid(currentUid) >= 0
+        val rest = queue.map { it.uid }.filter { !hasCurrent || it != currentUid }.shuffled()
+        order = ArrayList(if (hasCurrent) listOf(currentUid) + rest else rest)
+    }
+
+    private fun nextInOrder(uid: Long, wrap: Boolean): Long? {
+        if (order.isEmpty()) return null
+        val i = order.indexOf(uid)
+        return when {
+            i < 0 -> order.first()
+            i + 1 < order.size -> order[i + 1]
+            wrap -> order.first()
+            else -> null
+        }
+    }
+
+    private fun previousInOrder(uid: Long): Long? {
+        val i = order.indexOf(uid)
+        return when {
+            i > 0 -> order[i - 1]
+            i == 0 && repeat == RepeatMode.ALL && order.size > 1 -> order.last()
+            else -> null
+        }
+    }
+
+    /** Zneplatní relaci a požádá smyčku o načtení [uid] od pozice [startMs]. */
+    private fun startTrack(uid: Long, startMs: Long) {
+        currentUid = uid
         generation++
         loadPending = true
+        loadStartMs = startMs
         error = null
         status = Status.LOADING
         resetTrackInfo()
+        positionMs = startMs
+        resumeMs = 0
     }
 
     private fun resetTrackInfo() {
         sampleRate = 0
         channels = 0
-        durationMs = -1
+        durationMs = entry(currentUid)?.track?.durationMs ?: -1
         positionMs = 0
     }
 
@@ -221,6 +471,13 @@ class PlayerEngine(context: Context) {
             synchronized(lock) { publishScheduled = false }
             listeners.forEach { it.onEngineChanged() }
         }
+    }
+
+    private val persistRunnable = Runnable { onPersist?.invoke() }
+
+    private fun persistSoon() {
+        main.removeCallbacks(persistRunnable)
+        main.postDelayed(persistRunnable, 500)
     }
 
     private fun runOnMain(block: () -> Unit) {
@@ -255,7 +512,6 @@ class PlayerEngine(context: Context) {
                 }
             }
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
-                // Dočasné přerušení (hovor, navigace): po návratu pokračovat jen pokud hrálo.
                 val wasPlaying = synchronized(lock) { wantPlaying }
                 mutate { wantPlaying = false }
                 resumeOnFocusGain = wasPlaying
@@ -265,7 +521,6 @@ class PlayerEngine(context: Context) {
                 hasFocus = false
                 resumeOnFocusGain = false
             }
-            // AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK: ztišení provede systém (setWillPauseWhenDucked(false)).
         }
     }
 
@@ -273,77 +528,117 @@ class PlayerEngine(context: Context) {
     // Přehrávací vlákno
     // =====================================================================
 
-    private class Job(val gen: Long, val track: Track)
+    private class Job(val gen: Long, val uid: Long, val startMs: Long)
+
+    /** Otevřený zdroj jedné skladby. */
+    private class Source(val uid: Long, val track: Track, val dec: NativeDecoder, val startFrame: Long, val gain: Float) {
+        val rate = dec.sampleRate
+        val ch = dec.channels
+        val totalFrames = dec.totalFrames
+        var readFrames = startFrame
+
+        /** Přečte až `out.size` vzorků. */
+        fun read(out: FloatArray): Int {
+            val n = dec.read(out)
+            readFrames += n / ch
+            return n
+        }
+
+        /** Naplní přesně [n] vzorků (na konci souboru doplní nulami). */
+        fun readExactly(out: FloatArray, n: Int) {
+            var got = 0
+            while (got < n) {
+                val tmp = FloatArray(n - got)
+                val r = read(tmp)
+                if (r == 0) {
+                    java.util.Arrays.fill(out, got, n, 0f)
+                    return
+                }
+                System.arraycopy(tmp, 0, out, got, r)
+                got += r
+            }
+        }
+
+        fun sameFormat(o: Source) = o.rate == rate && o.ch == ch
+        fun close() = dec.close()
+    }
+
+    /** Hranice v relaci: od framu [start] AudioTracku hraje [uid] od své pozice [offset]. */
+    private class Segment(val start: Long, val uid: Long, val offset: Long, val rate: Int, val ch: Int, val total: Long)
+
+    private class Session(val track: AudioTrack, val dsp: NativeDsp, val ch: Int) {
+        var written = 0L
+        val segments = ArrayDeque<Segment>()
+        var settingsVersion = -1
+        fun release() {
+            runCatching { track.release() }
+            dsp.close()
+        }
+    }
+
+    private fun replayGainFactor(t: Track): Float {
+        val s = synchronized(lock) { settings }
+        val (g, p) = when (s.replayGain) {
+            ReplayGainMode.OFF -> return 1f
+            ReplayGainMode.TRACK -> (t.rgTrackGain ?: t.rgAlbumGain) to (t.rgTrackPeak ?: t.rgAlbumPeak)
+            ReplayGainMode.ALBUM -> (t.rgAlbumGain ?: t.rgTrackGain) to (t.rgAlbumPeak ?: t.rgTrackPeak)
+        }
+        if (g == null) return 1f
+        var f = 10f.pow((g + s.replayGainPreampDb) / 20f)
+        if (p != null && p > 0f) f = minOf(f, 1f / p) // ochrana proti přebuzení podle špičky
+        return f.coerceIn(0.01f, 8f)
+    }
 
     private fun playbackLoop() {
         while (true) {
             val job = synchronized(lock) {
                 while (!loadPending) lock.wait()
                 loadPending = false
-                Job(generation, queue[index])
+                Job(generation, currentUid, loadStartMs)
             }
             try {
-                playTrack(job)
+                playSession(job)
             } catch (t: Throwable) {
                 Log.e(TAG, "playback loop", t)
-                onTrackError(job.gen, t)
+                onTrackError(job.gen, job.uid, t)
             }
         }
     }
 
     private fun isCurrent(gen: Long) = synchronized(lock) { generation == gen }
 
-    private fun playTrack(job: Job) {
-        val decoder = try {
-            val pfd = app.contentResolver.openFileDescriptor(job.track.uri, "r")
-                ?: throw IOException("Poskytovatel soubor nevrátil")
-            pfd.use { NativeDecoder.open(it, job.track.extension) }
-        } catch (e: Exception) {
-            onTrackError(job.gen, e)
-            return
+    private fun open(uid: Long, startMs: Long): Source {
+        val track = synchronized(lock) { entry(uid)?.track } ?: throw IOException("Skladba už není ve frontě")
+        val pfd = app.contentResolver.openFileDescriptor(track.uri, "r") ?: throw IOException("Poskytovatel soubor nevrátil")
+        val dec = pfd.use { NativeDecoder.open(it, track.extension) }
+        try {
+            if (dec.channels !in 1..2) throw IOException("Soubor má ${dec.channels} kanálů – zatím umím jen mono a stereo")
+            val start = if (startMs > 0) dec.seek(startMs * dec.sampleRate / 1000) else 0L
+            return Source(uid, track, dec, start, replayGainFactor(track))
+        } catch (t: Throwable) {
+            dec.close()
+            throw t
         }
+    }
 
-        decoder.use { dec ->
-            val ch = dec.channels
-            val rate = dec.sampleRate
-            val mask = when (ch) {
-                1 -> AudioFormat.CHANNEL_OUT_MONO
-                2 -> AudioFormat.CHANNEL_OUT_STEREO
-                else -> {
-                    onTrackError(job.gen, IOException("Soubor má $ch kanálů – v0.1 umí jen mono a stereo"))
-                    return
-                }
-            }
-            val format = AudioFormat.Builder()
-                .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
-                .setSampleRate(rate)
-                .setChannelMask(mask)
-                .build()
-            val minBuf = AudioTrack.getMinBufferSize(rate, mask, AudioFormat.ENCODING_PCM_FLOAT)
-            val quarterSecond = rate / 4 * ch * 4
-            val track = AudioTrack.Builder()
-                .setAudioAttributes(audioAttributes)
-                .setAudioFormat(format)
-                .setTransferMode(AudioTrack.MODE_STREAM)
-                .setBufferSizeInBytes(maxOf(minBuf * 2, quarterSecond))
-                .build()
-
-            synchronized(lock) {
-                if (generation != job.gen) {
-                    track.release()
-                    return
-                }
-                sampleRate = rate
-                channels = ch
-                durationMs = if (dec.totalFrames > 0) dec.totalFrames * 1000 / rate else -1
-                consecutiveErrors = 0
-            }
-            Log.i(TAG, "open ${job.track.displayName}: $rate Hz, $ch ch, ${dec.totalFrames} frames")
+    /** Otevře následující skladbu podle pořadí/repeat; nečitelné přeskočí. */
+    private fun openNext(gen: Long, afterUid: Long): Source? {
+        var from = afterUid
+        var attempts = 0
+        while (true) {
+            val n = synchronized(lock) {
+                if (generation != gen) return null
+                if (repeat == RepeatMode.ONE && attempts == 0 && entry(from) != null) from
+                else nextInOrder(from, wrap = repeat == RepeatMode.ALL)
+            } ?: return null
             try {
-                val finished = stream(job.gen, dec, track, rate, ch)
-                if (finished) onNaturalEnd(job.gen)
-            } finally {
-                track.release()
+                return open(n, 0)
+            } catch (e: Exception) {
+                Log.w(TAG, "další skladba nejde otevřít", e)
+                synchronized(lock) { error = "${entry(n)?.track?.displayName ?: "?"}: ${e.message}" }
+                from = n
+                attempts++
+                if (attempts > synchronized(lock) { queue.size }) return null
             }
         }
     }
@@ -358,9 +653,84 @@ class PlayerEngine(context: Context) {
         }
     }
 
-    /** Čeká, dokud trvá pauza. Vrací false, pokud mezitím přišla jiná skladba. */
-    private fun waitWhilePaused(gen: Long, track: AudioTrack): Boolean {
-        if (track.playState == AudioTrack.PLAYSTATE_PLAYING) track.pause()
+    private fun newSession(src: Source): Session {
+        val mask = if (src.ch == 1) AudioFormat.CHANNEL_OUT_MONO else AudioFormat.CHANNEL_OUT_STEREO
+        val format = AudioFormat.Builder()
+            .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
+            .setSampleRate(src.rate)
+            .setChannelMask(mask)
+            .build()
+        val minBuf = AudioTrack.getMinBufferSize(src.rate, mask, AudioFormat.ENCODING_PCM_FLOAT)
+        val quarterSecond = src.rate / 4 * src.ch * 4
+        val track = AudioTrack.Builder()
+            .setAudioAttributes(audioAttributes)
+            .setAudioFormat(format)
+            .setTransferMode(AudioTrack.MODE_STREAM)
+            .setBufferSizeInBytes(maxOf(minBuf * 2, quarterSecond))
+            .build()
+        return Session(track, NativeDsp(src.rate, src.ch), src.ch)
+    }
+
+    private fun applySettings(s: Session) {
+        val (ver, st) = synchronized(lock) { settingsVersion to settings }
+        if (ver != s.settingsVersion) {
+            s.settingsVersion = ver
+            s.dsp.setEq(st.eqEnabled, st.eqPreampDb, st.eqGainsDb)
+        }
+    }
+
+    private fun head(s: Session): Long = s.track.playbackHeadPosition.toLong() and 0xFFFFFFFFL
+
+    /** Posune slyšitelnou skladbu a pozici podle hlavy přehrávání. */
+    private fun updateAudible(gen: Long, s: Session, headOverride: Long? = null) {
+        val h = headOverride ?: head(s)
+        var changed: Segment? = null
+        while (s.segments.size > 1 && h >= s.segments[1].start) {
+            s.segments.removeFirst()
+            changed = s.segments.first()
+        }
+        val seg = s.segments.firstOrNull() ?: return
+        if (!isCurrent(gen)) return
+        positionMs = (seg.offset + (h - seg.start).coerceAtLeast(0)) * 1000 / seg.rate
+        if (changed != null) {
+            mutate {
+                if (generation == gen) {
+                    currentUid = seg.uid
+                    sampleRate = seg.rate
+                    channels = seg.ch
+                    durationMs = if (seg.total > 0) seg.total * 1000 / seg.rate else -1
+                }
+            }
+            persistSoon()
+        }
+    }
+
+    private fun announce(gen: Long, src: Source) {
+        mutate {
+            if (generation == gen) {
+                currentUid = src.uid
+                sampleRate = src.rate
+                channels = src.ch
+                durationMs = if (src.totalFrames > 0) src.totalFrames * 1000 / src.rate else -1
+                consecutiveErrors = 0
+            }
+        }
+    }
+
+    private fun setStatusIf(gen: Long, st: Status) {
+        var changed = false
+        synchronized(lock) {
+            if (generation == gen && status != st) {
+                status = st
+                changed = true
+            }
+        }
+        if (changed) publish()
+    }
+
+    /** Pozastaví a čeká. Vrací false, pokud mezitím přišla jiná relace. */
+    private fun waitWhilePaused(gen: Long, s: Session): Boolean {
+        if (s.track.playState == AudioTrack.PLAYSTATE_PLAYING) s.track.pause()
         setStatusIf(gen, Status.PAUSED)
         synchronized(lock) {
             while (generation == gen && !wantPlaying) lock.wait()
@@ -368,120 +738,228 @@ class PlayerEngine(context: Context) {
         }
     }
 
-    private fun updatePosition(track: AudioTrack, rate: Int) {
-        // getPlaybackHeadPosition je unsigned 32 bit.
-        val head = track.playbackHeadPosition.toLong() and 0xFFFFFFFFL
-        positionMs = head * 1000 / rate
-    }
-
-    /** Vrací true při přirozeném konci souboru, false při přerušení. */
-    private fun stream(gen: Long, dec: NativeDecoder, track: AudioTrack, rate: Int, ch: Int): Boolean {
-        val buf = FloatArray((rate / 50).coerceAtLeast(64) * ch) // ~20 ms
-        var len = 0
+    /** Zapíše [n] vzorků; mezitím hlídá pauzu a přerušení. Vrací false při přerušení. */
+    private fun writeAll(gen: Long, s: Session, buf: FloatArray, n: Int): Boolean {
         var off = 0
-        var floatsWritten = 0L
-
-        while (true) {
+        while (off < n) {
             when (control(gen)) {
-                Ctl.ABORT -> {
-                    track.pause()
-                    track.flush() // ruční přepnutí: čekající audio zahodit
-                    return false
-                }
-                Ctl.PAUSE -> {
-                    if (!waitWhilePaused(gen, track)) continue
-                }
-                Ctl.PLAY -> if (track.playState != AudioTrack.PLAYSTATE_PLAYING) {
-                    track.play()
+                Ctl.ABORT -> return false
+                Ctl.PAUSE -> if (!waitWhilePaused(gen, s)) return false
+                Ctl.PLAY -> if (s.track.playState != AudioTrack.PLAYSTATE_PLAYING) {
+                    s.track.play()
                     setStatusIf(gen, Status.PLAYING)
                 }
             }
-            if (off >= len) {
-                len = dec.read(buf)
-                off = 0
-                if (len == 0) break // konec souboru
-            }
-            val w = track.write(buf, off, len - off, AudioTrack.WRITE_NON_BLOCKING)
+            val w = s.track.write(buf, off, n - off, AudioTrack.WRITE_NON_BLOCKING)
             if (w < 0) throw IOException("AudioTrack.write selhal: $w")
             off += w
-            floatsWritten += w
-            updatePosition(track, rate)
+            updateAudible(gen, s)
             if (w == 0) Thread.sleep(5)
         }
+        s.written += n / s.ch
+        return true
+    }
 
-        // Dohrát zbytek bufferu.
-        val totalFrames = floatsWritten / ch
-        track.stop()
-        var lastHead = -1L
+    /** Nechá AudioTrack dohrát vše zapsané (stop + čekání na hlavu). False při přerušení. */
+    private fun drain(gen: Long, s: Session): Boolean {
+        if (s.track.playState != AudioTrack.PLAYSTATE_PLAYING && control(gen) == Ctl.PLAY) s.track.play()
+        s.track.stop()
+        var last = -1L
         var stalledSince = System.nanoTime()
         while (true) {
             when (control(gen)) {
-                Ctl.ABORT -> {
-                    track.pause()
-                    track.flush()
-                    return false
-                }
+                Ctl.ABORT -> return false
                 Ctl.PAUSE -> {
-                    runCatching { track.pause() }
-                    if (!waitWhilePaused(gen, track)) continue
-                    runCatching { track.play() }
+                    runCatching { s.track.pause() }
+                    if (!waitWhilePaused(gen, s)) return false
+                    runCatching { s.track.play() }
                     setStatusIf(gen, Status.PLAYING)
                 }
                 Ctl.PLAY -> Unit
             }
-            val head = track.playbackHeadPosition.toLong() and 0xFFFFFFFFL
-            if (head >= totalFrames) break
-            if (head < lastHead) break // hlava se po vyprázdnění vynulovala
-            if (head != lastHead) {
-                lastHead = head
+            val h = head(s)
+            if (h >= s.written || h < last) break
+            if (h != last) {
+                last = h
                 stalledSince = System.nanoTime()
-                positionMs = head * 1000 / rate
+                updateAudible(gen, s, h)
             } else if (System.nanoTime() - stalledSince > 1_000_000_000L) {
                 break // pojistka: zařízení přestalo hlásit pohyb
             }
             Thread.sleep(10)
         }
-        positionMs = totalFrames * 1000 / rate
+        updateAudible(gen, s, s.written)
         return true
     }
 
-    private fun setStatusIf(gen: Long, s: Status) {
-        var changed = false
-        synchronized(lock) {
-            if (generation == gen && status != s) {
-                status = s
-                changed = true
-            }
+    private fun abortSession(s: Session) {
+        runCatching {
+            s.track.pause()
+            s.track.flush() // ruční přepnutí / seek: čekající audio zahodit
         }
-        if (changed) publish()
     }
 
-    private fun onNaturalEnd(gen: Long) {
+    private fun scale(buf: FloatArray, n: Int, g: Float) {
+        if (g == 1f) return
+        for (i in 0 until n) buf[i] *= g
+    }
+
+    private fun crossfadeFrames(rate: Int): Long = synchronized(lock) { settings.crossfadeMs }.toLong() * rate / 1000
+
+    private fun playSession(job: Job) {
+        var cur: Source = try {
+            open(job.uid, job.startMs)
+        } catch (e: Exception) {
+            onTrackError(job.gen, job.uid, e)
+            return
+        }
+        if (!isCurrent(job.gen)) {
+            cur.close()
+            return
+        }
+        announce(job.gen, cur)
+        Log.i(TAG, "open ${cur.track.displayName}: ${cur.rate} Hz, ${cur.ch} ch, ${cur.totalFrames} frames, od ${cur.startFrame}, gain ${cur.gain}")
+
+        var s = newSession(cur)
+        s.segments.addLast(Segment(0, cur.uid, cur.startFrame, cur.rate, cur.ch, cur.totalFrames))
+        var next: Source? = null
+        var fadePos = 0L
+        var fadeLen = 0L
+        var fadeChecked = false
+        try {
+            fun chunkOf(src: Source) = (src.rate / 50).coerceAtLeast(64) * src.ch // ~20 ms
+            var buf = FloatArray(chunkOf(cur))
+            var nbuf = FloatArray(buf.size)
+            while (true) {
+                when (control(job.gen)) {
+                    Ctl.ABORT -> {
+                        abortSession(s)
+                        return
+                    }
+                    Ctl.PAUSE -> if (!waitWhilePaused(job.gen, s)) {
+                        abortSession(s)
+                        return
+                    }
+                    Ctl.PLAY -> Unit
+                }
+                applySettings(s)
+
+                // Začátek crossfadu: jen přirozený konec, známá délka, stejný formát.
+                if (next == null && !fadeChecked) {
+                    val cf = crossfadeFrames(cur.rate)
+                    if (cf > 0 && cur.totalFrames > 0) {
+                        val remaining = cur.totalFrames - cur.readFrames
+                        if (remaining in 1..cf) {
+                            fadeChecked = true
+                            val n = openNext(job.gen, cur.uid)
+                            if (n != null && n.sameFormat(cur)) {
+                                next = n
+                                fadeLen = remaining
+                                fadePos = 0
+                                // Slyšitelně „nová skladba“ od poloviny přechodu.
+                                s.segments.addLast(Segment(s.written + remaining / 2, n.uid, remaining / 2, n.rate, n.ch, n.totalFrames))
+                                Log.i(TAG, "crossfade ${cur.track.displayName} → ${n.track.displayName}, ${remaining * 1000 / cur.rate} ms")
+                            } else {
+                                n?.close()
+                            }
+                        }
+                    }
+                }
+
+                val n = cur.read(buf)
+                if (n == 0) {
+                    // Konec souboru.
+                    val inFade = next
+                    if (inFade != null) {
+                        cur.close()
+                        cur = inFade
+                        next = null
+                        fadeChecked = false
+                        continue
+                    }
+                    val nx = openNext(job.gen, cur.uid)
+                    if (nx == null) {
+                        if (!isCurrent(job.gen) || !drain(job.gen, s)) {
+                            abortSession(s)
+                            return
+                        }
+                        onQueueEnd(job.gen)
+                        return
+                    }
+                    fadeChecked = false
+                    if (nx.sameFormat(cur)) {
+                        // Gapless: stejný AudioTrack, vzorky navazují bez přerušení.
+                        s.segments.addLast(Segment(s.written, nx.uid, 0, nx.rate, nx.ch, nx.totalFrames))
+                        Log.i(TAG, "gapless → ${nx.track.displayName} na framu ${s.written}")
+                        cur.close()
+                        cur = nx
+                        continue
+                    }
+                    // Jiný formát: dohrát, nový AudioTrack (krátká mezera je nevyhnutelná).
+                    Log.i(TAG, "změna formátu ${cur.rate}/${cur.ch} → ${nx.rate}/${nx.ch}: nový AudioTrack")
+                    if (!drain(job.gen, s)) {
+                        nx.close()
+                        abortSession(s)
+                        return
+                    }
+                    s.release()
+                    cur.close()
+                    cur = nx
+                    s = newSession(cur)
+                    s.segments.addLast(Segment(0, cur.uid, 0, cur.rate, cur.ch, cur.totalFrames))
+                    announce(job.gen, cur)
+                    buf = FloatArray(chunkOf(cur))
+                    nbuf = FloatArray(buf.size)
+                    continue
+                }
+
+                scale(buf, n, cur.gain)
+                val fading = next
+                if (fading != null) {
+                    fading.readExactly(nbuf, n)
+                    scale(nbuf, n, fading.gain)
+                    NativeCore.nativeMixFade(buf, nbuf, n, cur.ch, fadePos, fadeLen)
+                    fadePos += n / cur.ch
+                }
+                s.dsp.process(buf, n, 1f)
+                if (!writeAll(job.gen, s, buf, n)) {
+                    abortSession(s)
+                    return
+                }
+            }
+        } finally {
+            next?.close()
+            cur.close()
+            s.release()
+        }
+    }
+
+    private fun onQueueEnd(gen: Long) {
         var ended = false
         mutate {
             if (generation != gen) return@mutate
-            if (index + 1 in queue.indices) {
-                startTrack(index + 1)
-            } else {
-                status = Status.ENDED
-                wantPlaying = false
-                ended = true
-            }
+            status = Status.ENDED
+            wantPlaying = false
+            ended = true
         }
-        if (ended) runOnMain { abandonFocus() }
+        if (ended) {
+            runOnMain { abandonFocus() }
+            persistSoon()
+        }
     }
 
-    private fun onTrackError(gen: Long, t: Throwable) {
+    private fun onTrackError(gen: Long, uid: Long, t: Throwable) {
         Log.w(TAG, "track error", t)
         mutate {
             if (generation != gen) return@mutate
-            val name = queue.getOrNull(index)?.displayName ?: "?"
+            val name = entry(uid)?.track?.displayName ?: "?"
             error = "$name: ${t.message ?: t.javaClass.simpleName}"
             consecutiveErrors++
-            if (wantPlaying && index + 1 in queue.indices && consecutiveErrors < queue.size) {
+            val n = nextInOrder(uid, wrap = repeat == RepeatMode.ALL)
+            if (wantPlaying && n != null && consecutiveErrors < queue.size) {
                 val err = error
-                startTrack(index + 1)
-                error = err // ponechat zprávu o přeskočené skladbě
+                startTrack(n, 0)
+                error = err
             } else {
                 status = Status.ERROR
                 wantPlaying = false

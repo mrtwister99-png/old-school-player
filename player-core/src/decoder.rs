@@ -10,9 +10,10 @@ use std::fs::File;
 use symphonia::core::codecs::audio::{AudioDecoder, AudioDecoderOptions};
 use symphonia::core::errors::Error as SymError;
 use symphonia::core::formats::probe::Hint;
-use symphonia::core::formats::{FormatOptions, FormatReader, TrackType};
+use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo, TrackType};
 use symphonia::core::io::{MediaSource, MediaSourceStream};
 use symphonia::core::meta::MetadataOptions;
+use symphonia::core::units::{TimeBase, Timestamp};
 
 /// Kolik po sobě jdoucích poškozených paketů tolerujeme, než soubor vzdáme.
 const MAX_CONSECUTIVE_DECODE_ERRORS: u32 = 64;
@@ -65,6 +66,9 @@ pub struct Decoder {
     pending: Vec<f32>,
     pending_pos: usize,
     ended: bool,
+    time_base: Option<TimeBase>,
+    /// Kolik vzorků po seeku ještě zahodit, aby pozice seděla na vzorek přesně.
+    skip_samples: u64,
 }
 
 impl Decoder {
@@ -97,6 +101,7 @@ impl Decoder {
             .ok_or(DecodeError::NoAudio)?;
         let track_id = track.id;
         let total_frames = track.num_frames;
+        let time_base = track.time_base;
         let params = track
             .codec_params
             .as_ref()
@@ -116,6 +121,8 @@ impl Decoder {
             pending: Vec::new(),
             pending_pos: 0,
             ended: false,
+            time_base,
+            skip_samples: 0,
         };
 
         // Skutečnou frekvenci a počet kanálů vezmeme z prvního dekódovaného bloku.
@@ -127,6 +134,43 @@ impl Decoder {
 
     pub fn info(&self) -> StreamInfo {
         self.info
+    }
+
+    /// Přesný seek na daný frame (od začátku skladby, bez zpoždění enkodéru).
+    /// Kontejner skočí před cíl, zbytek se dodekóduje a zahodí. Vrací skutečnou pozici.
+    pub fn seek(&mut self, frame: u64) -> Result<u64, DecodeError> {
+        let rate = self.info.sample_rate.max(1) as u64;
+        let frame = match self.info.total_frames {
+            Some(total) => frame.min(total),
+            None => frame,
+        };
+        if self.info.total_frames.is_some_and(|t| frame >= t) {
+            // Na konec (nebo za něj) se neseekuje – rovnou konec souboru.
+            self.pending.clear();
+            self.pending_pos = 0;
+            self.ended = true;
+            return Ok(frame);
+        }
+        // Seek v časové základně stopy (ne přes sekundy – zaokrouhlení by ztratilo vzorky).
+        let ts = match self.time_base {
+            Some(tb) => frame * tb.denom.get() as u64 / (tb.numer.get() as u64 * rate),
+            None => frame,
+        };
+        let seeked = self
+            .format
+            .seek(SeekMode::Accurate, SeekTo::Timestamp { ts: Timestamp::from(ts as i64), track_id: self.track_id })
+            .map_err(|e| DecodeError::Failed(format!("seek selhal: {e}")))?;
+        self.decoder.reset();
+        self.pending.clear();
+        self.pending_pos = 0;
+        self.ended = false;
+        let diff_ts = (seeked.required_ts.get() - seeked.actual_ts.get()).max(0) as u64;
+        let diff_frames = match self.time_base {
+            Some(tb) => diff_ts * tb.numer.get() as u64 * rate / tb.denom.get() as u64,
+            None => diff_ts,
+        };
+        self.skip_samples = diff_frames * self.info.channels.max(1) as u64;
+        Ok(frame)
     }
 
     /// Zapíše do `out` prokládané vzorky (jen celé framy).
@@ -185,6 +229,14 @@ impl Decoder {
                     }
                     buf.copy_to_vec_interleaved(&mut self.pending);
                     self.pending_pos = 0;
+                    if self.skip_samples > 0 {
+                        let n = (self.skip_samples as usize).min(self.pending.len());
+                        self.pending_pos = n;
+                        self.skip_samples -= n as u64;
+                        if self.pending_pos >= self.pending.len() {
+                            continue; // celý blok je před cílem seeku
+                        }
+                    }
                     return Ok(true);
                 }
                 // Poškozený paket: přeskočíme, ale ne donekonečna.

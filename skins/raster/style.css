@@ -7,13 +7,13 @@ body { font-family: "Roboto Mono", "Droid Sans Mono", monospace; color: #c8cbc4;
 
 .player {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) auto;
   grid-template-areas:
-    "display"
-    "timeline"
-    "transport"
-    "views"
-    "main";
+    "display display"
+    "timeline timeline"
+    "transport transport"
+    "views modes"
+    "main main";
   grid-template-rows: auto auto auto auto 1fr;
   gap: 8px;
   height: 100%;
@@ -171,3 +171,31 @@ body { font-family: "Roboto Mono", "Droid Sans Mono", monospace; color: #c8cbc4;
 .sheet-danger { color: #ff8a7a; }
 
 .message { background: #0f380f; color: #9bbc0f; border: 2px solid #9bbc0f; border-radius: 0; font-size: 12px; z-index: 20; }
+
+/* --- v0.4: režimy, časová osa, fronta, text ------------------------------ */
+.modes { grid-area: modes; gap: 6px; }
+.modes .btn { min-height: 36px; min-width: 52px; padding: 2px 6px; color: #8a8f87; }
+.modes .btn .label { display: none; }
+.modes .btn[aria-pressed="true"] { color: #c7e85a; border-color: #17181a #5d6164 #5d6164 #17181a; background: #2b2d2f; }
+.repeat-one { font-size: 10px; color: #c7e85a; }
+.timeline { padding: 0; }
+.timeline-bar { height: 18px; }
+.player[data-seeking="true"] .timeline-bar { border-color: #9bbc0f; }
+.queue-tool { color: #56664a; min-width: 30px; min-height: 30px; font-size: 11px; }
+.queue-item[aria-current="true"] .queue-tool { color: #0f380f; }
+.queue-item[aria-current="true"] { background: #9bbc0f; }
+
+.lyrics {
+  grid-area: main; padding: 10px;
+  background: #0f380f; color: #9bbc0f;
+  border: 2px solid; border-color: #121314 #4a4d50 #4a4d50 #121314;
+  text-transform: uppercase; font-size: 13px;
+}
+.lyrics-line { color: #56664a; opacity: 1; padding: 4px 0; letter-spacing: .03em; }
+.lyrics-item[aria-current="true"] .lyrics-line { color: #9bbc0f; text-shadow: 0 0 6px #9bbc0f88; }
+.lyrics-empty { color: #9bbc0f; font-size: 12px; }
+
+.audio-row, .audio-eq { font-size: 12px; color: #c8cbc4; }
+.audio-row select { background: #0f380f; color: #9bbc0f; border: 2px solid #4a4d50; font: inherit; padding: 4px; }
+.audio-row input[type="range"], .audio-band input { accent-color: #9bbc0f; }
+.audio-band-value { color: #9bbc0f; }

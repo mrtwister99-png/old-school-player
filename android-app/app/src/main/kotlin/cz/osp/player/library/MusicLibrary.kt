@@ -34,6 +34,13 @@ data class Track(
     val albumId: Long? = null,
     /** Verze obalu alba (0 = bez obalu). */
     val cover: Int = 0,
+    val rgTrackGain: Float? = null,
+    val rgTrackPeak: Float? = null,
+    val rgAlbumGain: Float? = null,
+    val rgAlbumPeak: Float? = null,
+    /** Lokální text `.lrc` se stejným jménem ve stejné složce. */
+    val lrcUri: Uri? = null,
+    val durationMs: Long = -1,
 ) {
     /** Název z tagu, jinak název souboru bez přípony. */
     val title: String get() = tagTitle ?: displayName.substringBeforeLast('.', displayName)
@@ -104,8 +111,25 @@ class MusicLibrary(context: Context) {
                 album = o.optString("album").takeIf { o.has("album") && !o.isNull("album") },
                 albumId = if (o.isNull("albumId")) null else o.getLong("albumId"),
                 cover = o.optInt("cover", 0),
+                rgTrackGain = o.optFloatOrNull("rgTrackGain"),
+                rgTrackPeak = o.optFloatOrNull("rgTrackPeak"),
+                rgAlbumGain = o.optFloatOrNull("rgAlbumGain"),
+                rgAlbumPeak = o.optFloatOrNull("rgAlbumPeak"),
+                lrcUri = if (o.isNull("lrcUri")) null else Uri.parse(o.getString("lrcUri")),
+                durationMs = if (o.isNull("durationMs")) -1 else o.getLong("durationMs"),
             )
         }
+    }
+
+    private fun JSONObject.optFloatOrNull(key: String): Float? =
+        if (!has(key) || isNull(key)) null else getDouble(key).toFloat()
+
+    /** Přečte lokální text (.lrc) a rozparsuje ho v Rustu. Velikost omezena. */
+    fun lyrics(uri: Uri): JSONArray {
+        val bytes = app.contentResolver.openInputStream(uri)?.use { readLimited(it, MAX_LRC_BYTES) }
+            ?: throw IllegalStateException("text nelze přečíst nebo je příliš velký")
+        val text = String(bytes, Charsets.UTF_8)
+        return JSONArray(call("parse_lrc", JSONObject().put("text", text)))
     }
 
     // ------------------------------------------------------------ kořenové složky
@@ -219,6 +243,8 @@ class MusicLibrary(context: Context) {
                 folderDocs[path] = docId
                 val kids = children(tree, docId)
                     ?: if (path.isEmpty()) throw IllegalStateException("složku nelze přečíst") else { failed++; continue }
+                val lrcByBase = kids.filter { it.name.lowercase(Locale.ROOT).endsWith(".lrc") }
+                    .associate { it.name.substring(0, it.name.length - 4).lowercase(Locale.ROOT) to it.docId }
                 for (e in kids) {
                     if (cancel.get()) break
                     if (e.name.startsWith(".")) continue
@@ -237,6 +263,9 @@ class MusicLibrary(context: Context) {
                         .put("size", e.size).put("mtime", e.mtime).put("folder", path)
                         .put("fileName", e.name).put("ext", if (ext in AUDIO_EXT) ext else if (e.mime.contains("flac")) "flac" else "mp3")
                         .put("now", System.currentTimeMillis())
+                    lrcByBase[lower.substringBeforeLast('.')]?.let {
+                        args.put("lrcUri", DocumentsContract.buildDocumentUriUsingTree(tree, it).toString())
+                    }
                     try {
                         val needs = JSONObject(NativeCore.nativeLibCall("scan_check", args.toString())).getBoolean("needsRead")
                         if (needs) {
@@ -354,6 +383,7 @@ class MusicLibrary(context: Context) {
         private const val THUMB_SMALL = 160
         private const val THUMB_LARGE = 720
         private const val MAX_COVER_BYTES = 20 * 1024 * 1024
+        private const val MAX_LRC_BYTES = 512 * 1024
         private val AUDIO_EXT = setOf("mp3", "flac")
         private val AUDIO_MIME = setOf("audio/mpeg", "audio/mp3", "audio/flac", "audio/x-flac")
         private val COVER_NAMES = setOf("cover.jpg", "cover.jpeg", "cover.png", "folder.jpg", "folder.png")

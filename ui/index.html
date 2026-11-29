@@ -37,7 +37,7 @@
     </section>
 
     <section class="timeline" aria-label="Průběh skladby">
-      <div class="timeline-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+      <div class="timeline-bar" role="slider" tabindex="0" aria-label="Pozice ve skladbě" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-valuetext="0:00">
         <div class="timeline-fill"></div>
       </div>
     </section>
@@ -60,10 +60,25 @@
       </button>
     </nav>
 
+    <nav class="modes" aria-label="Režim přehrávání">
+      <button type="button" class="btn btn-shuffle" data-action="shuffle" aria-label="Náhodné pořadí" aria-pressed="false">
+        <span class="icon" aria-hidden="true">⤨</span><span class="label">Náhodně</span>
+      </button>
+      <button type="button" class="btn btn-repeat" data-action="repeat" aria-label="Opakování: vypnuto" aria-pressed="false">
+        <span class="icon" aria-hidden="true">↻</span><span class="label">Opakovat</span><span class="repeat-one" aria-hidden="true">1</span>
+      </button>
+    </nav>
+
     <nav class="views" aria-label="Zobrazení">
       <button type="button" class="view-button" data-action="view" data-view="player" aria-pressed="true">Přehrávač</button>
       <button type="button" class="view-button" data-action="view" data-view="library" aria-pressed="false">Knihovna</button>
+      <button type="button" class="view-button" data-action="view" data-view="lyrics" aria-pressed="false">Text</button>
     </nav>
+
+    <section class="lyrics" aria-label="Text skladby">
+      <ol class="lyrics-list"></ol>
+      <p class="lyrics-empty">K této skladbě není lokální text (.lrc se stejným jménem ve stejné složce).</p>
+    </section>
 
     <section class="library" aria-label="Knihovna">
       <div class="library-tabs" role="tablist" aria-label="Části knihovny">

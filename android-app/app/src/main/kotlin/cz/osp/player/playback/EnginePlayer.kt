@@ -33,6 +33,7 @@ class EnginePlayer(
             Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
             Player.COMMAND_SEEK_TO_DEFAULT_POSITION,
             Player.COMMAND_SEEK_TO_MEDIA_ITEM,
+            Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM,
             Player.COMMAND_GET_CURRENT_MEDIA_ITEM,
             Player.COMMAND_GET_TIMELINE,
             Player.COMMAND_GET_METADATA,
@@ -69,7 +70,7 @@ class EnginePlayer(
                 MediaItemData.Builder("${s.queueVersion}:$i")
                     .setMediaItem(MediaItem.Builder().setMediaId(t.uri.toString()).setMediaMetadata(meta).build())
                     .setDurationUs(if (i == s.index && s.durationMs > 0) s.durationMs * 1000 else C.TIME_UNSET)
-                    .setIsSeekable(false)
+                    .setIsSeekable(true)
                     .build()
             }
             cachedKey = key
@@ -96,8 +97,12 @@ class EnginePlayer(
     }
 
     override fun handleSeek(mediaItemIndex: Int, positionMs: Long, seekCommand: Int): ListenableFuture<*> {
-        // v0.1 neumí seek uvnitř skladby: „předchozí“ se stejným indexem = začátek skladby.
-        engine.skipTo(mediaItemIndex)
+        val current = engine.snapshot().index
+        if (mediaItemIndex == current || mediaItemIndex == C.INDEX_UNSET) {
+            engine.seekTo(if (positionMs == C.TIME_UNSET) 0 else positionMs)
+        } else {
+            engine.skipTo(mediaItemIndex)
+        }
         return Futures.immediateVoidFuture()
     }
 

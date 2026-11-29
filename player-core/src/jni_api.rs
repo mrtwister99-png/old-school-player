@@ -279,3 +279,142 @@ pub extern "system" fn Java_cz_osp_player_core_NativeCore_nativeLibCover<'l>(
         None => std::ptr::null_mut(),
     }
 }
+
+// ===========================================================================
+// Seek a zvukové zpracování
+// ===========================================================================
+
+use jni::sys::{jboolean, jfloat, jlong as JLong};
+
+use crate::dsp::Dsp;
+
+/// Přesný seek na frame. Vrací skutečnou pozici; chyba = IOException.
+#[no_mangle]
+pub extern "system" fn Java_cz_osp_player_core_NativeCore_nativeSeek<'l>(
+    mut env: JNIEnv<'l>,
+    _class: JClass<'l>,
+    handle: JLong,
+    frame: JLong,
+) -> JLong {
+    let Some(dec) = handle_ref(handle) else {
+        throw(&mut env, STATE_EXCEPTION, "Dekodér je zavřený");
+        return -1;
+    };
+    let r = catch_unwind(AssertUnwindSafe(|| match dec.lock() {
+        Ok(mut d) => d.seek(frame.max(0) as u64),
+        Err(_) => Err(crate::decoder::DecodeError::Failed("zámek dekodéru je otrávený".into())),
+    }));
+    match r {
+        Ok(Ok(f)) => f as JLong,
+        Ok(Err(e)) => {
+            throw(&mut env, IO_EXCEPTION, &e.to_string());
+            -1
+        }
+        Err(_) => {
+            throw(&mut env, IO_EXCEPTION, "seek selhal (panic)");
+            -1
+        }
+    }
+}
+
+fn dsp_ref<'a>(handle: JLong) -> Option<&'a Mutex<Dsp>> {
+    // SAFETY: handle vznikl v nativeDspNew a po nativeDspFree se nepoužívá.
+    (handle != 0).then(|| unsafe { &*(handle as *const Mutex<Dsp>) })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_cz_osp_player_core_NativeCore_nativeDspNew<'l>(
+    _env: JNIEnv<'l>,
+    _class: JClass<'l>,
+    rate: jint,
+    channels: jint,
+) -> JLong {
+    Box::into_raw(Box::new(Mutex::new(Dsp::new(rate.max(1) as u32, channels.max(1) as u32)))) as JLong
+}
+
+#[no_mangle]
+pub extern "system" fn Java_cz_osp_player_core_NativeCore_nativeDspFree<'l>(
+    _env: JNIEnv<'l>,
+    _class: JClass<'l>,
+    handle: JLong,
+) {
+    if handle != 0 {
+        // SAFETY: viz dsp_ref.
+        drop(unsafe { Box::from_raw(handle as *mut Mutex<Dsp>) });
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_cz_osp_player_core_NativeCore_nativeDspSetEq<'l>(
+    env: JNIEnv<'l>,
+    _class: JClass<'l>,
+    handle: JLong,
+    enabled: jboolean,
+    preamp_db: jfloat,
+    gains: JFloatArray<'l>,
+) {
+    let Some(d) = dsp_ref(handle) else { return };
+    let mut g = [0f32; 10];
+    let _ = env.get_float_array_region(&gains, 0, &mut g);
+    if let Ok(mut d) = d.lock() {
+        d.set_eq(enabled != 0, preamp_db, &g);
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_cz_osp_player_core_NativeCore_nativeDspReset<'l>(
+    _env: JNIEnv<'l>,
+    _class: JClass<'l>,
+    handle: JLong,
+) {
+    if let Some(Ok(mut d)) = dsp_ref(handle).map(|d| d.lock()) {
+        d.reset();
+    }
+}
+
+/// Zpracuje prvních `n` vzorků pole na místě (zesílení, EQ, ochrana proti přebuzení).
+#[no_mangle]
+pub extern "system" fn Java_cz_osp_player_core_NativeCore_nativeDspProcess<'l>(
+    env: JNIEnv<'l>,
+    _class: JClass<'l>,
+    handle: JLong,
+    buf: JFloatArray<'l>,
+    n: jint,
+    gain: jfloat,
+) {
+    let Some(d) = dsp_ref(handle) else { return };
+    let Ok(mut d) = d.lock() else { return };
+    if d.is_identity(gain) || n <= 0 {
+        return;
+    }
+    let mut v = vec![0f32; n as usize];
+    if env.get_float_array_region(&buf, 0, &mut v).is_err() {
+        return;
+    }
+    d.process(&mut v, gain);
+    let _ = env.set_float_array_region(&buf, 0, &v);
+}
+
+/// Crossfade: do `a` smíchá `b` (prvních `n` vzorků) se stejným výkonem.
+#[no_mangle]
+pub extern "system" fn Java_cz_osp_player_core_NativeCore_nativeMixFade<'l>(
+    env: JNIEnv<'l>,
+    _class: JClass<'l>,
+    a: JFloatArray<'l>,
+    b: JFloatArray<'l>,
+    n: jint,
+    channels: jint,
+    pos: JLong,
+    len: JLong,
+) {
+    if n <= 0 {
+        return;
+    }
+    let mut va = vec![0f32; n as usize];
+    let mut vb = vec![0f32; n as usize];
+    if env.get_float_array_region(&a, 0, &mut va).is_err() || env.get_float_array_region(&b, 0, &mut vb).is_err() {
+        return;
+    }
+    crate::dsp::mix_fade(&mut va, &vb, channels.max(1) as u32, pos.max(0) as u64, len.max(1) as u64);
+    let _ = env.set_float_array_region(&a, 0, &va);
+}

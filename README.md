@@ -9,7 +9,7 @@ stejné příkazy, stejnou frontu a stejný motor.
 - **UI v HTML/CSS** (`ui/`) ve WebView, **skiny** (`skins/`) jako deklarativní balíčky bez JavaScriptu.
 - Bez účtu, bez internetu (aplikace nemá oprávnění INTERNET).
 
-Stav: **v0.2 – knihovna, obaly a playlisty (prototyp ve vývoji).** Viz [docs/STATUS.md](docs/STATUS.md) a [docs/ROADMAP.md](docs/ROADMAP.md).
+Stav: **v0.4 – knihovna, gapless, crossfade, EQ, ReplayGain, texty (prototyp ve vývoji; fáze 3 odložena).** Viz [docs/STATUS.md](docs/STATUS.md) a [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Dokumentace
 

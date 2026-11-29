@@ -1,10 +1,11 @@
 # Stav projektu
 
-_Poslední aktualizace: 2026-11-29 (běh 2)._
+_Poslední aktualizace: 2026-11-29 (běh 3)._
 
 - **Fáze 1 · v0.1 – dokončena** (test na zařízení proveden v běhu 1).
-- **Fáze 2 · v0.2 – dokončena**: knihovna, obaly a playlisty; test dokončení proveden na zařízení (viz níže).
-- Fáze 3 zatím nezahájena.
+- **Fáze 2 · v0.2 – dokončena**: knihovna, obaly a playlisty; test na zařízení v běhu 2.
+- **Fáze 3 · v0.3 – ODLOŽENA na pokyn vlastníka** (veřejný formát skinů se udělá po fázi 4).
+- **Fáze 4 · v0.4 – implementována a otestována na zařízení**, kromě bodů v „Co NEBYLO ověřeno“.
 
 ## Co je implementováno
 
@@ -40,6 +41,31 @@ skiny Raster a Sleeve, přepnutí skinu za běhu s rollbackem, bezpečný import
 - Skiny Raster a Sleeve mají vlastní podobu knihovny (Raster: hustý zelený seznam bez náhledů; Sleeve:
   dlaždice alb s obaly, přehrávač jako lišta dole).
 
+### Fáze 4 (v0.4)
+- **Seek** (`decoder.rs`): seek v časové základně stopy (`SeekMode::Accurate`), zbytek do cíle se dodekóduje
+  a zahodí → FLAC na vzorek přesně, MP3 ±1 vzorek. Seek na konec = konec souboru. Časová osa v UI je posuvník
+  (tažení, šipky ±5 s, `role="slider"`), seek funguje i z MediaSession a z řádku textu.
+- **Fronta za běhu**: přehrát jako další, přidat na konec, přesun ▲▼, odebrání (i hrající skladby → další),
+  shuffle (aktuální skladba zůstane první, zbytek zamíchaný), repeat vše / jedna.
+- **Uložení**: fronta (id skladeb), index, pozice, shuffle, repeat a pořadí shuffle v `SharedPreferences`
+  (při změně, pauze a každých 10 s hraní). Po startu se obnoví **pozastavená**, nic nezačne hrát samo.
+- **Gapless**: `PlayerEngine` vede relaci – jeden `AudioTrack` pro navazující skladby stejného formátu;
+  další dekodér se otevře na konci souboru a vzorky navazují. Dekodér Symphonia 0.6 sám ořezává zpoždění
+  a vycpávku enkodéru (LAME tag u MP3). Slyšitelná skladba, pozice a notifikace se přepnou podle hlavy
+  přehrávání (seznam segmentů), ne podle zápisu do bufferu.
+- **Crossfade** 0–10 s (výchozí vypnutý), cos/sin se stejným výkonem (`dsp::mix_fade` v Rustu).
+  Definované chování: jen přirozený konec, známá délka a stejný formát; ruční další/předchozí a seek =
+  okamžitý střih (seek během přechodu přechod zruší); jiný formát = klasický přechod s krátkou mezerou.
+  Skladba kratší než crossfade naváže další prolnutí hned (řetězí se).
+- **ReplayGain** (vypnuto / podle skladby / podle alba, předzesílení), tagy čte `lofty`, ochrana podle
+  špičky (`min(gain, 1/peak)`). **10pásmový EQ** (31 Hz–16 kHz, ±12 dB, RBJ peaking biquady), předzesílení,
+  6 vlastních předvoleb + vlastní, **měkký limiter** proti přebuzení – vše v `player-core/src/dsp.rs`.
+  Nastavení patří přehrávači (nativní menu „Zvuk a přehrávání…“), skin zvuk měnit nemůže.
+- **Texty `.lrc`**: sken najde `.lrc` se stejným jménem ve stejné složce (migrace 3), parser v Rustu
+  (`lyrics.rs`: více časů na řádek, `[offset:]`, slovní značky, metadata). Pohled „Text“ se zvýrazněním
+  podle skutečné pozice a skokem na řádek. Žádné hledání na internetu.
+- Migrace DB 3: sloupce ReplayGain a `lrc_uri` (vynucené nové čtení tagů při příštím skenu).
+
 ## Co bylo ověřeno a čím
 
 ### Automatické testy (spuštěno, prošlo)
@@ -50,6 +76,12 @@ skiny Raster a Sleeve, přepnutí skinu za běhu s rollbackem, bezpečný import
     **playlist zachová všechny položky** a skladba se vrátí se stejným id; hledání bez diakritiky
     (`kun` → „Kůň“) i s `%`; alba/interpreti/složky; **pořadí playlistu po znovuotevření DB**
     (přesun, odebrání, duplicitní položka); migrace opakovaně.
+- Od fáze 4 celkem **28/28** v Rustu: navíc seek (FLAC na vzorek přesně na 6 pozicích vs. souvislé dekódování,
+  MP3 ±1 vzorek, seek za konec), **gapless na děleném signálu** (tón rozříznutý v nezarovnaném místě:
+  součet délek přesně 132 300 vzorků, na spoji bez ticha; FLAC bez skoku, MP3 jen okrajový artefakt
+  ztrátového kódování ~2,4× běžného kroku vs. ~46× při chybějícím kusu), DSP (plochý EQ bitově beze změny,
+  +12 dB na 1 kHz = 3,98×, vzdálené pásmo ≈1×, −12 dB = 0,25×, limiter ≤ 1,0, crossfade, ReplayGain se
+  špičkou), LRC parser (3), ReplayGain + `.lrc` v knihovně.
 - `cd android-app && ./gradlew testDebugUnitTest` – **15/15** (validátor ZIP skinů).
 - `./gradlew assembleDebug` – Rust (včetně SQLite) pro `arm64-v8a`, `armeabi-v7a`, `x86_64`.
 
@@ -83,6 +115,32 @@ Ovládáno přes `adb` (klepání do UI), čísla z logcatu (`OSP-Library`, `OSP
 
 Časy otevření a hledání jsou nad hotovým indexem; doba prvního skenu je uvedena zvlášť.
 
+### Test fáze 4 na zařízení (SM-S938B, API 37, 2026-11-29 05:39–05:45)
+Testovací alba: `build/gapless-album` – přelaďovaný tón 20 s rozříznutý na 4 části v nezarovnaných místech
+(211 111 / 432 123 / 655 555 vzorků), MP3 192 kb/s i FLAC; k části 1 `.lrc` a ReplayGain −9 dB / špička 0,40.
+Měřeno z `dumpsys media.audio_flinger` (id stopy, odehrané snímky, underruny), `dumpsys media_session`,
+logcatu `OSP-Engine` a uložených preferencí.
+
+| Krok | Výsledek |
+|---|---|
+| **Gapless FLAC album** | ✅ všechny 4 části v **jedné stopě AudioTracku (1210)**, snímky plynule ~94 000 / 2 s, **0 underrunů**, přechody přesně na 211 111 / 432 123 / 655 555 |
+| Gapless MP3 album | ✅ jedna stopa, délka MP3 části přesně 211 111 (LAME tag), hranice po seeku přesně 211 111 − 105 707 = 105 404 |
+| Seek klepnutím na osu | ✅ otevřeno od framu 105 707 (≈ 2,40 s = polovina), MediaSession hlásí stejnou pozici |
+| Seek z řádku textu (při pauze) | ✅ od framu 185 220 = 4,200 s, zůstalo pozastaveno, řádek zvýrazněn |
+| Text `.lrc` | ✅ tlačítko „Text“ jen u skladby s textem; zvýraznění podle pozice (0:02 → řádek od 1,5 s) |
+| Shuffle + repeat vše | ✅ fronta se zacyklila gapless (3 → 2 → 1 → 3), hranice odpovídají délkám skladeb |
+| Uložení a **force-stop + start** | ✅ obnoveno 4/4 skladeb, index 2, pozice 1760 ms, shuffle i pořadí; **žádná aktivní zvuková stopa** (nehraje samo) |
+| Pokračování po obnovení | ✅ od framu 77 616 = přesně 1,760 s |
+| Přesun a odebrání ve frontě během hraní | ✅ stejná stopa AudioTracku (1217), skladba se znovu neotevřela, čítač 3/3 |
+| Crossfade 3 s | ✅ prolínání v jedné stopě, 0 underrunů; krátké skladby se řetězí |
+| ReplayGain podle skladby | ✅ zesílení 0,3548 = 10^(−9/20) podle tagu |
+| EQ (předvolba Basy) + crossfade + RG zároveň | ✅ hraje, 0 underrunů |
+| 30 rychlých povelů další/pauza/přehrát (media button) | ✅ bez pádu, stejný proces, 1 přehrávací vlákno, 1 aktivní stopa, správný konečný stav |
+
+Nalezeno a opraveno během testu: panel „Zvuk a přehrávání“ po prvním uložení odesílal zastaralé hodnoty
+(ReplayGain a EQ se neuložily) → panel teď vždy posílá vlastní upravovaný objekt.
+Vlastník aplikaci mezitím používal s vlastní 46minutovou nahrávkou (MP3, pauza a uložení na 35:47 fungovaly).
+
 Nalezeno a opraveno během testu:
 1. Poškozený ID3 tag se zobrazil jako binární smetí → kontrola uvěřitelnosti textu + migrace 2 (nové čtení).
 2. Klávesnice zakrývala panel s polem pro název playlistu (edge-to-edge) → odsazení počítá s IME.
@@ -91,6 +149,17 @@ Nalezeno a opraveno během testu:
 Kromě toho na počítači (náhled se zkušebními daty) opraveny 4 chyby rozložení Sleeve.
 
 ## Co NEBYLO ověřeno
+
+Fáze 4:
+- **Přechod mezi skladbami s jiným formátem** (např. 44,1 → 48 kHz) na zařízení – test jsem vynechal,
+  abych nepřepsal frontu, kterou vlastník právě poslouchal. Kód: dohrání + nový AudioTrack.
+- Repeat ONE na zařízení (jen repeat ALL); crossfade mezi různými formáty (záměrně se nedělá).
+- Seek přímo z ovládání na zamčené obrazovce prstem (MediaSession má povelený seek, ověřena pozice).
+- Poslechové posouzení EQ – ověřeno numericky v testech a bez underrunů na zařízení, ne sluchem.
+- Pokud se během posledních ~0,25 s skladby (nebo během crossfadu) změní fronta, už zapsaná další
+  skladba dohraje podle původní fronty (vědomé omezení).
+
+Fáze 2:
 
 - **Zrušení skenu na zařízení** – sken 300 skladeb trvá 0,5–4,5 s, tlačítko jsem nestihl použít;
   chování „zrušený sken nic neskryje“ ověřuje jen automatický test.
@@ -122,6 +191,12 @@ Podrobnosti v [BUILD.md](BUILD.md). Měření: `adb logcat -s OSP-Perf OSP-Libra
 - `applicationId` `cz.osp.player` je pracovní. Licence projektu nezvolena.
 
 ## První úkol na příště
+
+Na zařízení ověřit přechod mezi formáty (album s 44,1 kHz MP3 a 48 kHz FLAC, např. „Ráno 01“ z testovací
+knihovny) a repeat ONE. Potom podle pokynu vlastníka **fáze 3** (veřejný formát skinů v1) nebo fáze 5.
+
+---
+Původní plán po fázi 2 (fáze 3 odložena):
 
 Fáze 3 · v0.3: ustálit `skin.json` (formát v1: `id`, název, autor, verze skinu, verze formátu) a
 sepsat veřejný kontrakt v `docs/SKINS.md` z aktuálních částí UI (včetně knihovny z v0.2), pak sdílený

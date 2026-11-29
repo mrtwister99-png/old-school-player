@@ -47,6 +47,11 @@ pub struct TrackMeta {
     pub year: Option<u32>,
     pub duration_ms: Option<u64>,
     pub has_embedded_art: bool,
+    /// ReplayGain (dB) a špičky (lineárně), pokud je soubor má v tagu.
+    pub rg_track_gain: Option<f32>,
+    pub rg_track_peak: Option<f32>,
+    pub rg_album_gain: Option<f32>,
+    pub rg_album_peak: Option<f32>,
     /// Tag nešel přečíst – skladba se přesto zaindexuje (s názvem souboru).
     pub tag_error: Option<String>,
 }
@@ -112,9 +117,19 @@ pub fn read_meta<R: Read + Seek>(reader: R) -> TrackMeta {
         meta.track_no = tag.track().filter(|n| *n > 0);
         meta.disc_no = tag.disk().filter(|n| *n > 0);
         meta.year = tag.date().map(|t| t.year as u32).filter(|y| (1000..=3000).contains(y));
+        meta.rg_track_gain = tag.get_string(ItemKey::ReplayGainTrackGain).and_then(parse_rg_number).filter(|g| g.abs() <= 60.0);
+        meta.rg_track_peak = tag.get_string(ItemKey::ReplayGainTrackPeak).and_then(parse_rg_number).filter(|p| *p > 0.0 && *p < 10.0);
+        meta.rg_album_gain = tag.get_string(ItemKey::ReplayGainAlbumGain).and_then(parse_rg_number).filter(|g| g.abs() <= 60.0);
+        meta.rg_album_peak = tag.get_string(ItemKey::ReplayGainAlbumPeak).and_then(parse_rg_number).filter(|p| *p > 0.0 && *p < 10.0);
     }
     meta.has_embedded_art = tagged.tags().iter().any(|t| !t.pictures().is_empty());
     meta
+}
+
+/// „-6.52 dB“, „+1,3 dB“, „0.98765“ → číslo.
+pub fn parse_rg_number(s: &str) -> Option<f32> {
+    let t: String = s.trim().chars().take_while(|c| c.is_ascii_digit() || matches!(c, '-' | '+' | '.' | ',')).collect();
+    t.replace(',', ".").parse::<f32>().ok().filter(|v| v.is_finite())
 }
 
 /// Vrátí data vloženého obalu (přednostně přední strana obalu).
@@ -213,6 +228,15 @@ const MIGRATIONS: &[&str] = &[
     r#"
     UPDATE tracks SET size = -1;
     "#,
+    // 3: ReplayGain a lokální texty (.lrc); tagy se při příštím skenu přečtou znovu.
+    r#"
+    ALTER TABLE tracks ADD COLUMN rg_track_gain REAL;
+    ALTER TABLE tracks ADD COLUMN rg_track_peak REAL;
+    ALTER TABLE tracks ADD COLUMN rg_album_gain REAL;
+    ALTER TABLE tracks ADD COLUMN rg_album_peak REAL;
+    ALTER TABLE tracks ADD COLUMN lrc_uri TEXT;
+    UPDATE tracks SET size = -1;
+    "#,
 ];
 
 pub const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;
@@ -297,6 +321,7 @@ impl Library {
             "artist_tracks" => self.artist_tracks(i_arg(args, "id")?),
             "folders" => self.folders(args.get("rootId").and_then(Value::as_i64), opt_s(args, "path")),
             "tracks_by_ids" => self.tracks_by_ids(args),
+            "parse_lrc" => Ok(crate::lyrics::parse_json(s_arg(args, "text")?)),
             "playlists" => self.playlists(),
             "playlist_items" => self.playlist_items(i_arg(args, "id")?),
             "playlist_create" => self.playlist_create(s_arg(args, "name")?, now_arg(args)),
@@ -391,9 +416,9 @@ impl Library {
         let root_id = i_arg(a, "rootId")?;
         self.begin_scan_tx()?;
         let n = self.conn.execute(
-            "UPDATE tracks SET seen_scan = ?1, available = 1
+            "UPDATE tracks SET seen_scan = ?1, available = 1, lrc_uri = ?6
              WHERE uri = ?2 AND root_id = ?3 AND size = ?4 AND mtime = ?5",
-            params![scan_id, uri, root_id, size, mtime]).map_err(db)?;
+            params![scan_id, uri, root_id, size, mtime, a.get("lrcUri").and_then(Value::as_str)]).map_err(db)?;
         self.bump_scan_tx()?;
         Ok(json!({"needsRead": n == 0}))
     }
@@ -430,6 +455,7 @@ impl Library {
         let size = i_arg(a, "size")?;
         let mtime = i_arg(a, "mtime")?;
         let now = now_arg(a);
+        let lrc_uri = a.get("lrcUri").and_then(Value::as_str);
         self.begin_scan_tx()?;
 
         let artist_id = self.artist_id(meta.artist.as_deref())?;
@@ -445,18 +471,24 @@ impl Library {
         self.conn.execute(
             "INSERT INTO tracks(root_id, uri, folder, file_name, ext, size, mtime, title, title_key, artist_id, album_id,
                                 track_no, disc_no, year, duration_ms, has_embedded_art, tag_error, search_key,
-                                available, seen_scan, added_at)
-             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, 1, ?19, ?20)
+                                available, seen_scan, added_at,
+                                rg_track_gain, rg_track_peak, rg_album_gain, rg_album_peak, lrc_uri)
+             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, 1, ?19, ?20,
+                    ?21, ?22, ?23, ?24, ?25)
              ON CONFLICT(uri) DO UPDATE SET
                 root_id = excluded.root_id, folder = excluded.folder, file_name = excluded.file_name, ext = excluded.ext,
                 size = excluded.size, mtime = excluded.mtime, title = excluded.title, title_key = excluded.title_key,
                 artist_id = excluded.artist_id, album_id = excluded.album_id, track_no = excluded.track_no,
                 disc_no = excluded.disc_no, year = excluded.year, duration_ms = excluded.duration_ms,
                 has_embedded_art = excluded.has_embedded_art, tag_error = excluded.tag_error,
-                search_key = excluded.search_key, available = 1, seen_scan = excluded.seen_scan",
+                search_key = excluded.search_key, available = 1, seen_scan = excluded.seen_scan,
+                rg_track_gain = excluded.rg_track_gain, rg_track_peak = excluded.rg_track_peak,
+                rg_album_gain = excluded.rg_album_gain, rg_album_peak = excluded.rg_album_peak,
+                lrc_uri = excluded.lrc_uri",
             params![root_id, uri, folder, file_name, ext, size, mtime, title, norm(&title), artist_id, album_id,
                     meta.track_no, meta.disc_no, meta.year, meta.duration_ms.map(|d| d as i64), meta.has_embedded_art,
-                    meta.tag_error, search_key, scan_id, now]).map_err(db)?;
+                    meta.tag_error, search_key, scan_id, now,
+                    meta.rg_track_gain, meta.rg_track_peak, meta.rg_album_gain, meta.rg_album_peak, lrc_uri]).map_err(db)?;
         // Album s novou skladbou s vloženým obalem si obal zkusí najít znovu.
         if let (Some(al), true) = (album_id, meta.has_embedded_art) {
             self.conn.execute("UPDATE albums SET cover_state = 0 WHERE id = ?1 AND cover_state = 2", [al]).map_err(db)?;
@@ -654,7 +686,8 @@ impl Library {
         let ids: Vec<i64> = a.get("ids").and_then(Value::as_array).map(|v| v.iter().filter_map(Value::as_i64).collect()).unwrap_or_default();
         let mut st = self.conn.prepare_cached(
             "SELECT t.id, t.uri, t.ext, t.title, ar.name, al.title, t.album_id,
-                    CASE WHEN al.cover_state = 1 THEN al.cover_version ELSE 0 END, t.file_name, t.duration_ms
+                    CASE WHEN al.cover_state = 1 THEN al.cover_version ELSE 0 END, t.file_name, t.duration_ms,
+                    t.rg_track_gain, t.rg_track_peak, t.rg_album_gain, t.rg_album_peak, t.lrc_uri
              FROM tracks t LEFT JOIN artists ar ON ar.id = t.artist_id LEFT JOIN albums al ON al.id = t.album_id
              WHERE t.id = ?1 AND t.available = 1").map_err(db)?;
         let mut out = Vec::with_capacity(ids.len());
@@ -664,6 +697,9 @@ impl Library {
                 "title": r.get::<_, String>(3)?, "artist": r.get::<_, Option<String>>(4)?, "album": r.get::<_, Option<String>>(5)?,
                 "albumId": r.get::<_, Option<i64>>(6)?, "cover": r.get::<_, i64>(7)?, "fileName": r.get::<_, String>(8)?,
                 "durationMs": r.get::<_, Option<i64>>(9)?,
+                "rgTrackGain": r.get::<_, Option<f64>>(10)?, "rgTrackPeak": r.get::<_, Option<f64>>(11)?,
+                "rgAlbumGain": r.get::<_, Option<f64>>(12)?, "rgAlbumPeak": r.get::<_, Option<f64>>(13)?,
+                "lrcUri": r.get::<_, Option<String>>(14)?,
             }))).optional().map_err(db)? {
                 out.push(v);
             }

@@ -12,6 +12,7 @@ body { font-family: Georgia, "Noto Serif", serif; color: #1d1b18; }
     "display"
     "timeline"
     "transport"
+    "modes"
     "views"
     "main";
   gap: 22px;
@@ -129,7 +130,8 @@ body { font-family: Georgia, "Noto Serif", serif; color: #1d1b18; }
 .player[data-cover="true"] .artwork-title { visibility: hidden; }
 
 /* --- knihovna: celá obrazovka, přehrávač jako lišta dole ---------------- */
-.player[data-view="library"] {
+.player[data-view="library"],
+.player[data-view="lyrics"] {
   grid-template-columns: minmax(0, 1fr) auto;
   grid-template-areas:
     "views views"
@@ -138,7 +140,10 @@ body { font-family: Georgia, "Noto Serif", serif; color: #1d1b18; }
   grid-template-rows: auto 1fr auto;
   height: 100%; max-width: none; padding: 14px 16px 10px; gap: 12px;
 }
-.player[data-view="library"] .timeline { display: none; }
+.player[data-view="library"] .timeline,
+.player[data-view="library"] .modes,
+.player[data-view="lyrics"] .timeline,
+.player[data-view="lyrics"] .modes { display: none; }
 .player[data-view="library"] .display {
   text-align: left; gap: 0; align-self: center; border-top: 1px solid #ddd4c4; padding-top: 8px;
 }
@@ -210,3 +215,35 @@ body { font-family: Georgia, "Noto Serif", serif; color: #1d1b18; }
 .lib-row:has(.lib-move) .lib-more,
 .lib-row:has(.lib-move) .lib-move,
 .lib-row:has(.lib-move) .lib-remove { min-width: 34px; }
+
+/* --- v0.4: režimy, text a stejné uspořádání pro pohled Text jako pro Knihovnu --- */
+.modes { grid-area: modes; justify-content: center; gap: 18px; margin-top: -8px; }
+.modes .btn { width: 44px; height: 44px; color: #a39a8c; position: relative; }
+.modes .btn .icon { font-size: 22px; }
+.modes .btn[aria-pressed="true"] { color: #1d1b18; background: #e7dfd1; }
+.repeat-one { position: absolute; right: 6px; bottom: 6px; font-family: system-ui, sans-serif; font-size: 10px; font-weight: bold; }
+.timeline-bar { height: 6px; }
+.timeline { padding: 10px 0; }
+.player[data-seeking="true"] .timeline-bar { height: 10px; }
+.queue-tool { color: #a39a8c; font-size: 14px; min-width: 32px; }
+.player[data-view="lyrics"] .display { text-align: left; gap: 0; align-self: center; border-top: 1px solid #ddd4c4; padding-top: 8px; }
+.player[data-view="lyrics"] .display-title { font-size: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.player[data-view="lyrics"] .display-artist { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.player[data-view="lyrics"] .display-status,
+.player[data-view="lyrics"] .display-meta { display: none; }
+.player[data-view="lyrics"] .transport { gap: 4px; border-top: 1px solid #ddd4c4; padding-top: 8px; }
+.player[data-view="lyrics"] .btn { width: 44px; height: 44px; }
+.player[data-view="lyrics"] .btn-play-pause { width: 52px; height: 52px; box-shadow: none; }
+.player[data-view="lyrics"] .btn-play-pause .icon { font-size: 20px; }
+.player[data-view="lyrics"] .btn-folder { display: none; }
+
+.lyrics { grid-area: main; padding: 10px 4px 40%; text-align: center; }
+.lyrics-line { text-align: center; font-family: Georgia, "Noto Serif", serif; font-size: 22px; line-height: 1.35; padding: 10px 0; color: #1d1b18; opacity: .35; transition: opacity .3s; }
+.lyrics-item[aria-current="true"] .lyrics-line { opacity: 1; font-weight: normal; }
+.lyrics-empty { color: #6f675c; font-family: system-ui, sans-serif; margin-top: 40px; }
+
+.sheet-panel select, .sheet-panel input[type="range"] { accent-color: #1d1b18; }
+.audio-row { font-size: 15px; }
+.audio-row select { border: 1px solid #ddd4c4; border-radius: 10px; background: #fbf8f2; padding: 8px; font: inherit; }
+.audio-eq { margin: 6px 0; }
+.audio-band { color: #6f675c; }

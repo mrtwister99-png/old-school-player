@@ -23,6 +23,17 @@ object NativeCore {
 
     @JvmStatic external fun nativeClose(handle: Long)
 
+    /** Přesný seek na frame; vrací skutečnou pozici. */
+    @JvmStatic external fun nativeSeek(handle: Long, frame: Long): Long
+
+    // ---- zvukové zpracování (player-core/src/dsp.rs) ----
+    @JvmStatic external fun nativeDspNew(rate: Int, channels: Int): Long
+    @JvmStatic external fun nativeDspFree(handle: Long)
+    @JvmStatic external fun nativeDspSetEq(handle: Long, enabled: Boolean, preampDb: Float, gainsDb: FloatArray)
+    @JvmStatic external fun nativeDspReset(handle: Long)
+    @JvmStatic external fun nativeDspProcess(handle: Long, buf: FloatArray, n: Int, gain: Float)
+    @JvmStatic external fun nativeMixFade(a: FloatArray, b: FloatArray, n: Int, channels: Int, pos: Long, len: Long)
+
     // ---- knihovna (player-core/src/library.rs) ----
 
     /** Otevře/migruje databázi knihovny. */
@@ -63,6 +74,13 @@ class NativeDecoder private constructor(private var handle: Long) : Closeable {
         return NativeCore.nativeRead(handle, out)
     }
 
+    /** Přesný seek; vrací skutečnou pozici ve framech. */
+    @Throws(IOException::class)
+    fun seek(frame: Long): Long {
+        check(handle != 0L) { "Dekodér je zavřený" }
+        return NativeCore.nativeSeek(handle, frame)
+    }
+
     override fun close() {
         val h = handle
         handle = 0
@@ -76,5 +94,28 @@ class NativeDecoder private constructor(private var handle: Long) : Closeable {
             val fd = pfd.detachFd()
             return NativeDecoder(NativeCore.nativeOpen(fd, extension))
         }
+    }
+}
+
+/** Řetězec zvukového zpracování v Rustu (EQ, zesílení, ochrana proti přebuzení). Jedno vlákno. */
+class NativeDsp(rate: Int, channels: Int) : Closeable {
+    private var handle = NativeCore.nativeDspNew(rate, channels)
+
+    fun setEq(enabled: Boolean, preampDb: Float, gainsDb: FloatArray) {
+        if (handle != 0L) NativeCore.nativeDspSetEq(handle, enabled, preampDb, gainsDb)
+    }
+
+    fun reset() {
+        if (handle != 0L) NativeCore.nativeDspReset(handle)
+    }
+
+    fun process(buf: FloatArray, n: Int, gain: Float) {
+        if (handle != 0L) NativeCore.nativeDspProcess(handle, buf, n, gain)
+    }
+
+    override fun close() {
+        val h = handle
+        handle = 0
+        if (h != 0L) NativeCore.nativeDspFree(h)
     }
 }

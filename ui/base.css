@@ -135,3 +135,37 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .sheet-form { display: flex; gap: 6px; }
 .sheet-input { flex: 1; min-width: 0; font: inherit; padding: 8px; }
 .sheet-option { text-align: left; padding: 10px; }
+
+/* ---------------------------------------------------------------- v0.4: přehrávání
+ * Atributy na .player: data-shuffle (true/false), data-repeat (off/all/one), data-lyrics (true/false),
+ * data-seeking (true během tažení po časové ose). Pohled data-view="lyrics" ukazuje .lyrics.
+ */
+.timeline-bar { cursor: pointer; touch-action: none; }
+.timeline { padding: 8px 0; }
+.modes { display: flex; gap: 6px; }
+.btn-shuffle[aria-pressed="true"], .btn-repeat[aria-pressed="true"] { font-weight: bold; }
+.repeat-one { display: none; font-size: .7em; }
+.player[data-repeat="one"] .repeat-one { display: inline; }
+
+.lyrics { display: none; overflow-y: auto; min-height: 0; }
+.player[data-view="lyrics"] .lyrics { display: block; flex: 1; }
+.player[data-view="lyrics"] .queue,
+.player[data-view="lyrics"] .library,
+.player[data-view="lyrics"] .artwork { display: none; }
+.player[data-lyrics="false"] .view-button[data-view="lyrics"] { display: none; }
+.lyrics-list { list-style: none; margin: 0; padding: 0; }
+.lyrics-line { background: none; border: 0; padding: 6px 0; width: 100%; text-align: left; opacity: .55; }
+.lyrics-item[aria-current="true"] .lyrics-line { opacity: 1; font-weight: bold; }
+.lyrics-empty { display: none; }
+.player[data-lyrics="false"] .lyrics-empty { display: block; }
+
+.queue-item { display: flex; align-items: center; }
+.queue-item .queue-button { flex: 1; min-width: 0; }
+.queue-tool { flex: none; min-width: 36px; min-height: 36px; background: none; border: 0; opacity: .7; }
+.queue-tool:disabled { opacity: .25; }
+
+.audio-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.audio-row label { flex: 1; min-width: 0; }
+.audio-eq { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px 8px; }
+.audio-band { display: flex; flex-direction: column; font-size: .75em; text-align: center; }
+.audio-band input, .audio-row input[type="range"] { width: 100%; }

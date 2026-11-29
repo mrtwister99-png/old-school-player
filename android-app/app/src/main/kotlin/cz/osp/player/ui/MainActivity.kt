@@ -45,6 +45,7 @@ import com.google.common.util.concurrent.ListenableFuture
 import cz.osp.player.App
 import android.os.SystemClock
 import cz.osp.player.library.ScanProgress
+import cz.osp.player.playback.AudioSettings
 import cz.osp.player.playback.EngineSnapshot
 import cz.osp.player.playback.PlaybackService
 import cz.osp.player.playback.PlayerEngine
@@ -198,6 +199,7 @@ class MainActivity : ComponentActivity() {
             val label = (if (s.id == active) "● " else "○ ") + "Skin: " + s.name + if (s.builtin) "" else " (vlastní)"
             menu.menu.add(1, MENU_SKIN_BASE + i, 10 + i, label)
         }
+        menu.menu.add(0, MENU_AUDIO, 1, "Zvuk a přehrávání…")
         menu.menu.add(2, MENU_IMPORT, 100, "Importovat skin (ZIP)…")
         menu.menu.add(2, MENU_RESET, 101, "Obnovit výchozí skin")
         menu.setOnMenuItemClickListener { item ->
@@ -205,6 +207,7 @@ class MainActivity : ComponentActivity() {
                 MENU_FOLDER -> pickFolder.launch(null)
                 MENU_IMPORT -> pickSkinZip.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream"))
                 MENU_RESET -> resetSkin()
+                MENU_AUDIO -> sendAudioSettings(open = true)
                 else -> skinList.getOrNull(item.itemId - MENU_SKIN_BASE)?.let(::applySkin)
             }
             true
@@ -292,6 +295,8 @@ class MainActivity : ComponentActivity() {
                 sendSkin(skins.active())
                 pushState()
                 sendScan(library.progress)
+                lyricsFor = null
+                maybeSendLyrics(engine.snapshot().current)
             }
             "lib" -> libCall(msg)
             "play-tracks" -> playTracks(msg)
@@ -303,6 +308,14 @@ class MainActivity : ComponentActivity() {
             "next" -> engine.next()
             "prev" -> engine.previous()
             "play-index" -> engine.playIndex(msg.optInt("index", -1))
+            "seek" -> engine.seekTo(msg.optLong("ms", 0))
+            "shuffle" -> engine.setShuffle(!engine.snapshot().shuffle)
+            "repeat" -> engine.cycleRepeat()
+            "queue-move" -> engine.moveInQueue(msg.optInt("from", -1), msg.optInt("to", -1))
+            "queue-remove" -> engine.removeFromQueue(msg.optInt("index", -1))
+            "play-next", "add-queue" -> enqueue(msg)
+            "audio-get" -> sendAudioSettings(open = false)
+            "audio-set" -> msg.optJSONObject("settings")?.let { engine.updateSettings(AudioSettings.fromJson(it)); sendAudioSettings(open = false) }
             "pick-folder" -> pickFolder.launch(null)
             "skin-applied" -> skins.confirmApplied(msg.optString("id"))
             "skin-failed" -> Toast.makeText(this, "Skin se nepodařilo načíst – zůstává původní vzhled", Toast.LENGTH_LONG).show()
@@ -331,12 +344,17 @@ class MainActivity : ComponentActivity() {
             .put("durationMs", s.durationMs)
             .put("error", s.error ?: JSONObject.NULL)
             .put("queueVersion", s.queueVersion)
+            .put("shuffle", s.shuffle)
+            .put("repeat", s.repeat.name.lowercase())
+            .put("hasLyrics", cur?.lrcUri != null)
+            .put("trackId", cur?.id ?: JSONObject.NULL)
 
         if (s.queueVersion != sentQueueVersion) {
             json.put("queue", JSONArray(s.queue.map { it.title }))
             sentQueueVersion = s.queueVersion
         }
         send(json)
+        maybeSendLyrics(cur)
     }
 
     // ------------------------------------------------------------------- skiny
@@ -482,6 +500,46 @@ class MainActivity : ComponentActivity() {
             .show()
     }
 
+    private fun enqueue(msg: JSONObject) {
+        val ids = msg.optJSONArray("ids") ?: return
+        val list = (0 until ids.length()).map { ids.getLong(it) }
+        val next = msg.optString("cmd") == "play-next"
+        io.execute {
+            val tracks = runCatching { library.tracksByIds(list) }.getOrElse { emptyList() }
+            main.post {
+                if (tracks.isEmpty()) return@post
+                if (next) engine.playNext(tracks) else engine.addToQueue(tracks)
+                showMessage(if (next) "Zařazeno jako další" else "Přidáno do fronty")
+            }
+        }
+    }
+
+    private fun sendAudioSettings(open: Boolean) {
+        send(JSONObject().put("type", "audio").put("open", open).put("settings", engine.snapshot().settings.toJson()))
+    }
+
+    // Texty: načtou se jen pro aktuální skladbu, z lokálního .lrc vedle souboru.
+    private var lyricsFor: Uri? = null
+
+    private fun maybeSendLyrics(cur: cz.osp.player.library.Track?) {
+        val uri = cur?.lrcUri
+        if (uri == lyricsFor) return
+        lyricsFor = uri
+        if (uri == null) {
+            send(JSONObject().put("type", "lyrics").put("lines", JSONArray()))
+            return
+        }
+        io.execute {
+            val lines = runCatching { library.lyrics(uri) }.getOrElse {
+                Log.w(TAG, "text nelze načíst", it)
+                JSONArray()
+            }
+            main.post {
+                if (lyricsFor == uri) send(JSONObject().put("type", "lyrics").put("lines", lines))
+            }
+        }
+    }
+
     /** Měření z UI se zapisuje do logcatu pod značkou OSP-Perf. */
     private fun onPerf(msg: JSONObject) {
         val name = msg.optString("name")
@@ -516,6 +574,7 @@ class MainActivity : ComponentActivity() {
         private const val MENU_FOLDER = 1
         private const val MENU_IMPORT = 2
         private const val MENU_RESET = 3
+        private const val MENU_AUDIO = 4
         private const val MENU_SKIN_BASE = 100
 
         /** Metody knihovny, které smí volat webové UI. Sken a správa složek mezi nimi nejsou. */
