@@ -40,6 +40,11 @@ object NativeCore {
     /** Ověří manifest (skin.json); [builtin] povolí vyhrazené id. */
     @JvmStatic external fun nativeSkinManifest(json: String, builtin: Boolean): String
 
+    // ---- měřič úrovně pro skiny (player-core/src/meter.rs) ----
+    @JvmStatic external fun nativeMeterNew(rate: Int, channels: Int): Long
+    @JvmStatic external fun nativeMeterFree(handle: Long)
+    @JvmStatic external fun nativeMeterProcess(handle: Long, buf: FloatArray, n: Int, out: FloatArray)
+
     @JvmStatic external fun nativeMixFade(a: FloatArray, b: FloatArray, n: Int, channels: Int, pos: Long, len: Long)
 
     // ---- knihovna (player-core/src/library.rs) ----

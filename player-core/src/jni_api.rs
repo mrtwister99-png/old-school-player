@@ -463,3 +463,55 @@ pub extern "system" fn Java_cz_osp_player_core_NativeCore_nativeSkinManifest<'l>
     };
     return_json(&mut env, Ok(r))
 }
+
+// ===========================================================================
+// Měřič úrovně pro skiny (--level, --bass, --mid, --treble)
+// ===========================================================================
+
+use crate::meter::Meter;
+
+#[no_mangle]
+pub extern "system" fn Java_cz_osp_player_core_NativeCore_nativeMeterNew<'l>(
+    _env: JNIEnv<'l>,
+    _class: JClass<'l>,
+    rate: jint,
+    channels: jint,
+) -> JLong {
+    Box::into_raw(Box::new(Mutex::new(Meter::new(rate.max(1) as u32, channels.max(1) as u32)))) as JLong
+}
+
+#[no_mangle]
+pub extern "system" fn Java_cz_osp_player_core_NativeCore_nativeMeterFree<'l>(
+    _env: JNIEnv<'l>,
+    _class: JClass<'l>,
+    handle: JLong,
+) {
+    if handle != 0 {
+        // SAFETY: handle vznikl v nativeMeterNew a po nativeMeterFree se nepoužívá.
+        drop(unsafe { Box::from_raw(handle as *mut Mutex<Meter>) });
+    }
+}
+
+/// Změří prvních `n` vzorků a zapíše [level, bass, mid, treble] do `out` (délka ≥ 4).
+#[no_mangle]
+pub extern "system" fn Java_cz_osp_player_core_NativeCore_nativeMeterProcess<'l>(
+    env: JNIEnv<'l>,
+    _class: JClass<'l>,
+    handle: JLong,
+    buf: JFloatArray<'l>,
+    n: jint,
+    out: JFloatArray<'l>,
+) {
+    if handle == 0 || n <= 0 {
+        return;
+    }
+    // SAFETY: viz nativeMeterFree.
+    let meter = unsafe { &*(handle as *const Mutex<Meter>) };
+    let mut v = vec![0f32; n as usize];
+    if env.get_float_array_region(&buf, 0, &mut v).is_err() {
+        return;
+    }
+    let Ok(mut m) = meter.lock() else { return };
+    let r = m.process(&v);
+    let _ = env.set_float_array_region(&out, 0, &r);
+}

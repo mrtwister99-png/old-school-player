@@ -92,6 +92,7 @@ Stejné HTML pro všechny skiny (`ui/index.html`). Části (třídy) jsou stabil
 | `.lyrics` › `.lyrics-list` › `.lyrics-item[aria-current]` › `.lyrics-line`; `.lyrics-empty` | text skladby (.lrc) |
 | `.sheet` › `.sheet-panel` › `.sheet-title`, `.sheet-body`, `.sheet-close`; uvnitř `.sheet-option`, `.sheet-form`, `.sheet-input`, `.sheet-ok`, `.sheet-danger`, `.sheet-text`, `.audio-row`, `.audio-eq`, `.audio-band`, `.skin-item` … | panely (akce, zvuk, skiny) |
 | `.message` | krátké hlášení |
+| `.meter` › `.meter-bar.meter-level`, `.meter-bass`, `.meter-mid`, `.meter-treble` | měřič úrovně (v0.6); **ve výchozím stavu skrytý** – skin ho zobrazí a nastyluje přes proměnné níže |
 | `.btn-small` | malá tlačítka (knihovna, panely) |
 
 ### Stavy (atributy na `.player`)
@@ -111,6 +112,10 @@ Stejné HTML pro všechny skiny (`ui/index.html`). Části (třídy) jsou stabil
 | `data-seeking` | `true` během tažení po časové ose |
 | `data-sheet` | `open` když je otevřený panel |
 | `data-sleep` | `off`, `minutes`, `end_of_track`, `end_of_album` (časovač spánku) |
+| `data-viz` | `on` / `off` – uživatel vypnul vizualizaci (proměnné měřiče pak zůstanou 0) |
+| `data-motion` | `full` / `calm` – klidný režim (v aplikaci nebo systémové omezení pohybu): méně pohybu, žádné blikání |
+| `data-size` | `normal` / `mini` – malé okno (výška ≤ 480 px: rozdělená obrazovka, na šířku) |
+| `data-fullscreen` | `true` během celé obrazovky (☰ → Celá obrazovka; ven tlačítkem Zpět) |
 
 Na `<html>`: `data-skin` = id aktivního skinu.
 
@@ -120,6 +125,20 @@ Na `<html>`: `data-skin` = id aktivního skinu.
 |---|---|
 | `--progress` | 0–1, průběh skladby ze skutečné pozice přehrávání |
 | `--art-hue` | 0–359, odstín odvozený z názvu (pro karty bez obalu) |
+| `--level` | 0–1, celková úroveň zvuku (RMS, −60…0 dBFS lineárně), VU balistika: náběh ~10 ms, pokles ~300 ms |
+| `--bass` | 0–1, pásmo pod 250 Hz |
+| `--mid` | 0–1, pásmo 250 Hz–4 kHz |
+| `--treble` | 0–1, pásmo nad 4 kHz |
+
+Hodnoty měřiče se počítají v Rustu ze skutečného zvuku (po EQ) a do stránky jdou jen tato čtyři čísla –
+~30×/s, v klidném režimu 5×/s, a **jen když je obrazovka vidět** (zhasnutý displej nebo aplikace na pozadí
+= nic se nepočítá ani neposílá). Odpovídají tomu, co je právě slyšet (ne tomu, co se zapisuje do bufferu).
+Při tichu a po pauze klesnou plynule k nule. Pásma jsou hrubá (filtry 12 dB/okt.) – tón v jednom pásmu
+se částečně projeví i v sousedním.
+
+`--beat` záměrně není: zadání ho připouští jen s definovaným chováním ověřeným na různých nahrávkách.
+Doporučení pro skiny: měřič neanimujte blikáním; v `data-motion="calm"` použijte delší `transition`
+nebo jen intenzitu barvy/stínu.
 
 ### Akce
 

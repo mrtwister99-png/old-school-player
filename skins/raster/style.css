@@ -11,10 +11,11 @@ body { font-family: "Roboto Mono", "Droid Sans Mono", monospace; color: #c8cbc4;
   grid-template-areas:
     "display display"
     "timeline timeline"
+    "meter meter"
     "transport transport"
     "views modes"
     "main main";
-  grid-template-rows: auto auto auto auto 1fr;
+  grid-template-rows: auto auto auto auto auto 1fr;
   gap: 8px;
   height: 100%;
   padding: 10px;
@@ -199,3 +200,38 @@ body { font-family: "Roboto Mono", "Droid Sans Mono", monospace; color: #c8cbc4;
 .audio-row select { background: #0f380f; color: #9bbc0f; border: 2px solid #4a4d50; font: inherit; padding: 4px; }
 .audio-row input[type="range"], .audio-band input { accent-color: #9bbc0f; }
 .audio-band-value { color: #9bbc0f; }
+
+/* --- v0.6: sloupce pixelů na LCD (úroveň, basy, střed, výšky) ------------- */
+.meter {
+  grid-area: meter;
+  display: grid;
+  gap: 3px;
+  padding: 5px 6px 5px 20px;
+  background: #0f380f;
+  border: 2px solid;
+  border-color: #121314 #4a4d50 #4a4d50 #121314;
+}
+.meter-bar {
+  position: relative;
+  height: 5px;
+  background: repeating-linear-gradient(90deg, #1d4a1d 0 6px, transparent 6px 8px);
+}
+.meter-bar::before {
+  position: absolute; left: -14px; top: -3px;
+  font-size: 9px; line-height: 1; color: #56664a;
+}
+.meter-level::before { content: "Ú"; }
+.meter-bass::before { content: "B"; }
+.meter-mid::before { content: "S"; }
+.meter-treble::before { content: "V"; }
+.meter-bar::after {
+  content: "";
+  position: absolute; inset: 0;
+  background: repeating-linear-gradient(90deg, #9bbc0f 0 6px, transparent 6px 8px);
+  clip-path: inset(0 calc((1 - var(--v, 0)) * 100%) 0 0);
+}
+.meter-level { --v: var(--level); }
+.meter-bass { --v: var(--bass); }
+.meter-mid { --v: var(--mid); }
+.meter-treble { --v: var(--treble); }
+.player[data-size="mini"] .meter, .player[data-size="mini"] .views, .player[data-size="mini"] .modes { display: none; }

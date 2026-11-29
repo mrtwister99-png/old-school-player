@@ -1,12 +1,13 @@
 # Stav projektu
 
-_Poslední aktualizace: 2026-11-29 (běh 5)._
+_Poslední aktualizace: 2026-11-29 (běh 6)._
 
 - **Fáze 1 · v0.1 – dokončena** (test na zařízení proveden v běhu 1).
 - **Fáze 2 · v0.2 – dokončena**: knihovna, obaly a playlisty; test na zařízení v běhu 2.
 - **Fáze 3 · v0.3 – dokončena** (dělaná po fázi 4 na pokyn vlastníka): veřejný formát skinů v1, test na zařízení v běhu 4.
 - **Fáze 4 · v0.4 – dokončena** (přechod mezi formáty ověřen v běhu 5).
 - **Fáze 5 · v0.5 – dokončena**: scénář „cesta se zamčeným telefonem“ i widgety otestovány na zařízení, viz níže.
+- **Fáze 6 · v0.6 – dokončena**: skiny reagující na hudbu, test a měření zátěže na zařízení, viz níže.
 
 ## Co je implementováno
 
@@ -41,6 +42,22 @@ skiny Raster a Sleeve, přepnutí skinu za běhu s rollbackem, bezpečný import
   správa složek mezi nimi nejsou.
 - Skiny Raster a Sleeve mají vlastní podobu knihovny (Raster: hustý zelený seznam bez náhledů; Sleeve:
   dlaždice alb s obaly, přehrávač jako lišta dole).
+
+### Fáze 6 (v0.6) – skiny reagující na hudbu
+- **Měřič v Rustu** (`player-core/src/meter.rs`): `--level` (RMS → −60…0 dBFS → 0–1), `--bass` (< 250 Hz),
+  `--mid` (250 Hz–4 kHz), `--treble` (> 4 kHz), VU balistika (náběh ~10 ms, pokles ~300 ms). Žádná náhoda
+  ani časovač: měří se blok PCM, který jde do AudioTracku (po EQ/ReplayGain).
+- **Synchronně se zvukem**: hodnoty se ukládají ke každému 20ms bloku s pozicí ve výstupu; do UI jde
+  hodnota pro aktuální hlavu přehrávání. Mimo hraní plynule klesají k nule.
+- **Přenos**: jen 4 čísla, ~30×/s (klidný režim 5×/s), jen když je Activity viditelná a vizualizace zapnutá;
+  jinak se ani nepočítá (`meterWanted`). Nastavení v ☰ → Zvuk a přehrávání → Zobrazení:
+  Vizualizace (výchozí zapnuto), Klidný režim (výchozí vypnuto; systémové omezení pohybu ho zapne vždy).
+- **Nové stavy a slot** (aditivně, formát v1 beze změny): `.meter` (výchozí skrytý), `data-viz`,
+  `data-motion`, `data-size="mini"`, `data-fullscreen`; ☰ → Celá obrazovka (skryje lištu i systémové lišty,
+  ven tlačítkem Zpět – nativní nabídka tak zůstává dosažitelná).
+- **Skiny**: Raster – sloupce pixelů na LCD (Ú, B, S, V); Deck – ručičkový VU metr se stupnicí a červenou
+  zónou; Sleeve – záře obalu podle basů a prstenec pauzy podle úrovně (bez pohybu a blikání).
+- `--beat` záměrně není (viz SKINS.md).
 
 ### Fáze 5 (v0.5) – Android pro skutečné používání
 - **Systémové plochy** (Media3 `MediaSessionService` z v0.1, rozšířený): název, interpret, album, obal
@@ -155,6 +172,36 @@ Ovládáno přes `adb` (klepání do UI), čísla z logcatu (`OSP-Library`, `OSP
 
 Časy otevření a hledání jsou nad hotovým indexem; doba prvního skenu je uvedena zvlášť.
 
+### Test fáze 6 na zařízení (SM-S938B, API 37, 07:50–07:54)
+Testovací skladba `build/meter-test` (FLAC 44,1 kHz stereo, 15 s): 0–3 s hlasitý tón 440 Hz (0,8), 3–6 s ticho,
+6–9 s tichý tón (0,02), 9–12 s 60 Hz (0,6), 12–15 s 8 kHz (0,4). Hodnoty z logu `OSP-Meter` (1×/s):
+
+| Úsek | level | bass | mid | treble |
+|---|---|---|---|---|
+| hlasitý tón 440 Hz | **1,00** | 0,82 | 1,00 | 0,77 |
+| ticho | 0,07 → **0,00** | 0 | 0 | 0 |
+| tichý tón | **0,52** | 0,32 | 0,54 | 0,26 |
+| 60 Hz | 1,00 | **1,00** | 0,88 | 0,46 |
+| 8 kHz | 0,79 | **0,00–0,04** | 0,57 | **0,77** |
+| po konci | 0,14 → **0,00** | | | |
+
+✅ v tichu klesne, při hlasité pasáži reaguje, po pauze se ustálí (screenshoty: Deck ručička v červené zóně
+při hlasitém úseku a vlevo v tichu; Raster sloupce odpovídají hodnotám). ✅ Skin formátu v1 bez měřiče
+(„Ovládání dole“) během hraní s vizualizací beze změny. ✅ Celá obrazovka a návrat tlačítkem Zpět.
+
+**Zátěž** (stejná skladba ve smyčce, skin Raster, displej zapnutý, aplikace v popředí, debug build,
+nabíjení, `top -d 4`, 5 vzorků po 4 s, % jednoho jádra):
+
+| Režim | Vzorky | Průměr |
+|---|---|---|
+| vizualizace zapnutá (~30 Hz) | 29,0 / 20,0 / 41,5 / 26,5 / 19,7 | **~27 %** |
+| klidný režim (5 Hz) | 11,5 / 12,7 / 15,7 / 12,2 / 13,2 | **~13 %** |
+| vizualizace vypnutá | 10,2 / 11,0 / 9,5 / 10,0 / 11,0 | **~10 %** |
+
+Rozdíl tvoří hlavně překreslování WebView (CSS proměnné 30×/s); výpočet měřiče v Rustu je proti tomu malý
+(při vypnutí se neposlala ani jedna hodnota). Paměť procesu (RSS) při zapnuté vizualizaci ~287 MB.
+Při zhasnutém displeji se měřič nepočítá (Activity v onPause) – samostatně neměřeno.
+
 ### Test fáze 5 na zařízení – „cesta se zamčeným telefonem“ (SM-S938B, API 37, 07:25–07:35)
 | Krok | Výsledek | Jak ověřeno |
 |---|---|---|
@@ -235,6 +282,12 @@ Kromě toho na počítači (náhled se zkušebními daty) opraveny 4 chyby rozlo
 
 ## Co NEBYLO ověřeno
 
+Fáze 6:
+- Měřič na skutečné hudbě (jen syntetické úseky) – proto `--beat` nebyl zaveden.
+- Stav `data-size="mini"` v rozdělené obrazovce (nastavuje se z výšky okna; vizuálně nekontrolováno).
+- Spotřeba baterie s/bez vizualizace (jen CPU v popředí).
+
+
 Fáze 5:
 - Minutový časovač a „konec skladby“ na zařízení (ověřen „konec alba“, stejná cesta kódu).
 - Limit a vymazání cache obalů na zařízení (implementováno, nespuštěno).
@@ -292,7 +345,8 @@ Podrobnosti v [BUILD.md](BUILD.md). Měření: `adb logcat -s OSP-Perf OSP-Libra
 ## První úkol na příště
 
 1. Náhledy `preview.png` pro Raster, Sleeve a Deck z testovací knihovny.
-2. Pak **fáze 6 · v0.6 – Skiny reagující na hudbu** (`--level` z PCM, VU metr).
+2. **Fáze 7 · v0.7 – Nástroje pro autory skinů** (šablona, validace, balení, live preview na počítači,
+   pak na připojeném Androidu jen v debug buildu).
 
 Poznámka: vlastník má v nastavení zvuku zapnutý crossfade 3 s a ReplayGain z testů fáze 4 (může vypnout
-v ☰ → Zvuk a přehrávání).
+v ☰ → Zvuk a přehrávání). Fronta je po testu fáze 6 jen testovací skladba „Měřič – úseky“.

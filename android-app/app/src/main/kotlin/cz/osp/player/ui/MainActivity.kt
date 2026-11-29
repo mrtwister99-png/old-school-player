@@ -72,6 +72,64 @@ class MainActivity : ComponentActivity() {
     private val prefs by lazy { getSharedPreferences("library", Context.MODE_PRIVATE) }
 
     private lateinit var webContainer: FrameLayout
+    private lateinit var topBar: View
+    private val displayPrefs by lazy { getSharedPreferences("display", Context.MODE_PRIVATE) }
+    private var vizEnabled: Boolean
+        get() = displayPrefs.getBoolean("viz", true)
+        set(v) = displayPrefs.edit().putBoolean("viz", v).apply()
+    private var calmMotion: Boolean
+        get() = displayPrefs.getBoolean("calm", false)
+        set(v) = displayPrefs.edit().putBoolean("calm", v).apply()
+    private var fullscreen = false
+
+    /**
+     * Hodnoty měřiče do skinu: jen když je obrazovka vidět (onResume…onPause) a vizualizace zapnutá.
+     * Posílají se jen čtyři čísla, nikdy zvuková data. Klidný režim = 5×/s místo ~30×/s.
+     */
+    private val meterTicker = object : Runnable {
+        private var idleTicks = 0
+        private var logTick = 0
+        override fun run() {
+            if (!resumed || !vizEnabled) return
+            val wv = webView
+            if (wv != null && pageReady) {
+                val v = engine.meterNow()
+                val quiet = v.all { it < 0.002f }
+                idleTicks = if (quiet) idleTicks + 1 else 0
+                if (++logTick % (if (calmMotion) 5 else 30) == 0) {
+                    Log.d("OSP-Meter", String.format(java.util.Locale.ROOT, "level %.2f bass %.2f mid %.2f treble %.2f", v[0], v[1], v[2], v[3]))
+                }
+                if (idleTicks < 3) {
+                    wv.evaluateJavascript(String.format(java.util.Locale.ROOT, "window.osp&&osp.meter(%.3f,%.3f,%.3f,%.3f)", v[0], v[1], v[2], v[3]), null)
+                }
+            }
+            main.postDelayed(this, if (calmMotion) 200L else 33L)
+        }
+    }
+
+    private fun startMeter() {
+        engine.meterWanted = resumed && vizEnabled
+        main.removeCallbacks(meterTicker)
+        if (resumed && vizEnabled) main.post(meterTicker)
+    }
+
+    private fun sendDisplay() {
+        send(JSONObject().put("type", "display").put("viz", vizEnabled).put("calm", calmMotion).put("fullscreen", fullscreen))
+    }
+
+    private fun setFullscreen(on: Boolean) {
+        fullscreen = on
+        topBar.visibility = if (on) View.GONE else View.VISIBLE
+        val c = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
+        if (on) {
+            c.systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            c.hide(WindowInsetsCompat.Type.systemBars())
+            Toast.makeText(this, "Celá obrazovka – zpět tlačítkem Zpět", Toast.LENGTH_SHORT).show()
+        } else {
+            c.show(WindowInsetsCompat.Type.systemBars())
+        }
+        sendDisplay()
+    }
     private var webView: WebView? = null
     private var pageReady = false
     private var sentQueueVersion = -1
@@ -136,12 +194,15 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         resumed = true
         main.post(ticker)
+        startMeter()
         pushState()
     }
 
     override fun onPause() {
         resumed = false
         main.removeCallbacks(ticker)
+        main.removeCallbacks(meterTicker)
+        engine.meterWanted = false
         super.onPause()
     }
 
@@ -188,6 +249,7 @@ class MainActivity : ComponentActivity() {
             setOnClickListener { showMenu(it) }
         }, LinearLayout.LayoutParams(WRAP_CONTENT, dp(44)))
         root.addView(bar, LinearLayout.LayoutParams(MATCH_PARENT, dp(44)))
+        topBar = bar
         webContainer = FrameLayout(this)
         root.addView(webContainer, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
 
@@ -214,6 +276,7 @@ class MainActivity : ComponentActivity() {
         menu.menu.add(0, MENU_SKINS, 2, "Skiny…")
         menu.menu.add(0, MENU_SLEEP, 3, "Časovač spánku…")
         menu.menu.add(0, MENU_LIBRARY, 4, "Knihovna a úložiště…")
+        menu.menu.add(0, MENU_FULLSCREEN, 5, "Celá obrazovka")
         menu.menu.add(2, MENU_IMPORT, 100, "Importovat skin (ZIP)…")
         menu.menu.add(2, MENU_STARTER, 101, "Uložit vzor skinu (ZIP)…")
         menu.menu.add(2, MENU_RESET, 102, "Obnovit výchozí skin")
@@ -226,6 +289,7 @@ class MainActivity : ComponentActivity() {
                 MENU_SKINS -> sendSkins(open = true)
                 MENU_SLEEP -> send(JSONObject().put("type", "sleep-open"))
                 MENU_LIBRARY -> sendLibrarySettings(open = true)
+                MENU_FULLSCREEN -> setFullscreen(true)
                 MENU_STARTER -> saveStarter.launch("muj-skin.zip")
                 else -> skinList.getOrNull(item.itemId - MENU_SKIN_BASE)?.let(::applySkin)
             }
@@ -314,6 +378,7 @@ class MainActivity : ComponentActivity() {
                 sendSkin(skins.active())
                 pushState()
                 sendScan(library.progress)
+                sendDisplay()
                 lyricsFor = null
                 maybeSendLyrics(engine.snapshot().current)
             }
@@ -334,6 +399,12 @@ class MainActivity : ComponentActivity() {
             "queue-remove" -> engine.removeFromQueue(msg.optInt("index", -1))
             "play-next", "add-queue" -> enqueue(msg)
             "audio-get" -> sendAudioSettings(open = false)
+            "display-set" -> {
+                if (msg.has("viz")) vizEnabled = msg.optBoolean("viz", true)
+                if (msg.has("calm")) calmMotion = msg.optBoolean("calm", false)
+                startMeter()
+                sendDisplay()
+            }
             "sleep-set" -> engine.setSleep(
                 runCatching { cz.osp.player.playback.SleepMode.valueOf(msg.optString("mode", "OFF")) }.getOrDefault(cz.osp.player.playback.SleepMode.OFF),
                 msg.optInt("minutes", 0),
@@ -515,6 +586,10 @@ class MainActivity : ComponentActivity() {
     private fun installBackHandler() {
         val callback = object : androidx.activity.OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
+                if (fullscreen) {
+                    setFullscreen(false)
+                    return
+                }
                 val wv = webView
                 if (wv == null || !pageReady) {
                     passBack()
@@ -624,7 +699,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun sendAudioSettings(open: Boolean) {
-        send(JSONObject().put("type", "audio").put("open", open).put("settings", engine.snapshot().settings.toJson()))
+        send(JSONObject().put("type", "audio").put("open", open).put("settings", engine.snapshot().settings.toJson())
+            .put("display", JSONObject().put("viz", vizEnabled).put("calm", calmMotion)))
     }
 
     // Texty: načtou se jen pro aktuální skladbu, z lokálního .lrc vedle souboru.
@@ -689,6 +765,7 @@ class MainActivity : ComponentActivity() {
         private const val MENU_STARTER = 6
         private const val MENU_SLEEP = 7
         private const val MENU_LIBRARY = 8
+        private const val MENU_FULLSCREEN = 9
         private const val MENU_SKIN_BASE = 100
 
         /** Metody knihovny, které smí volat webové UI. Sken a správa složek mezi nimi nejsou. */

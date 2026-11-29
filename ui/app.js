@@ -45,6 +45,20 @@
     sleep: $('.display-sleep'),
   };
 
+  // ------------------------------------------------------------- vizualizace
+  // Malé okno (rozdělená obrazovka, na šířku) → data-size="mini" pro skiny.
+  const miniQuery = window.matchMedia('(max-height: 480px)');
+  const applySize = () => { player.dataset.size = miniQuery.matches ? 'mini' : 'normal'; };
+  miniQuery.addEventListener('change', applySize);
+  applySize();
+  // Systémové omezení pohybu = klidný režim, i když ho uživatel v aplikaci nezapnul.
+  const reducedQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+  let calmSetting = false;
+  const applyMotion = () => { player.dataset.motion = calmSetting || reducedQuery.matches ? 'calm' : 'full'; };
+  reducedQuery.addEventListener('change', applyMotion);
+  applyMotion();
+  player.dataset.viz = 'on';
+
   const STATUS_TEXT = {
     idle: 'Připraveno', loading: 'Načítám…', playing: 'Hraje', paused: 'Pauza',
     ended: 'Konec fronty', error: 'Chyba',
@@ -842,6 +856,7 @@
 
   // ------------------------------------------------------------ nastavení zvuku
   let audioSettings = null;
+  let audioDisplay = null;
   let audioTimer = 0;
   const BAND_LABELS = ['31', '62', '125', '250', '500', '1k', '2k', '4k', '8k', '16k'];
   const PRESET_LABELS = { flat: 'Plochý', bass: 'Basy', treble: 'Výšky', voice: 'Hlas', loudness: 'Loudness', warm: 'Teplý', custom: 'Vlastní' };
@@ -947,6 +962,25 @@
       sliders.forEach((s2, i) => { s2.r.value = String(st.eqGainsDb[i]); s2.val.textContent = `${st.eqGainsDb[i] > 0 ? '+' : ''}${st.eqGainsDb[i]}`; });
       pushAudio();
     });
+
+    const disp = audioDisplay || { viz: true, calm: false };
+    const vizRow = h('div', 'audio-row');
+    const vizLabel = h('label', null, 'Vizualizace ve skinu (měřič podle hudby)');
+    const vizOn = h('input');
+    vizOn.type = 'checkbox';
+    vizOn.checked = !!disp.viz;
+    vizOn.setAttribute('aria-label', 'Vizualizace ve skinu');
+    vizOn.addEventListener('change', () => send({ cmd: 'display-set', viz: vizOn.checked }));
+    vizRow.append(vizLabel, vizOn);
+    const calmRow = h('div', 'audio-row');
+    const calmLabel = h('label', null, 'Klidný režim (méně pohybu, bez blikání)');
+    const calmOn = h('input');
+    calmOn.type = 'checkbox';
+    calmOn.checked = !!disp.calm;
+    calmOn.setAttribute('aria-label', 'Klidný režim');
+    calmOn.addEventListener('change', () => send({ cmd: 'display-set', calm: calmOn.checked }));
+    calmRow.append(calmLabel, calmOn);
+    nodes.push(h('p', 'sheet-text', 'Zobrazení:'), vizRow, calmRow);
 
     nodes.push(h('p', 'sheet-text', 'Nastavení patří přehrávači – skin zvuk nemění. Proti přebuzení chrání limiter.'));
     openSheet('Zvuk a přehrávání', nodes);
@@ -1070,7 +1104,17 @@
     skinsOpen = true;
   }
 
+  /** Hodnoty měřiče z nativní strany (jen čtyři čísla). */
+  function meterSet(l, b, m, t) {
+    const st = player.style;
+    st.setProperty('--level', l);
+    st.setProperty('--bass', b);
+    st.setProperty('--mid', m);
+    st.setProperty('--treble', t);
+  }
+
   window.osp = {
+    meter: meterSet,
     /** Systémové „Zpět“: vrací true, pokud ho UI zpracovalo (jinak se aplikace zavře). */
     back() {
       if (!el.sheet.hidden) { closeSheet(); return true; }
@@ -1089,6 +1133,13 @@
           renderPosition(m.positionMs, m.durationMs);
           break;
         case 'sleep-open': sleepSheet(); break;
+        case 'display':
+          player.dataset.viz = m.viz ? 'on' : 'off';
+          calmSetting = !!m.calm;
+          applyMotion();
+          player.dataset.fullscreen = String(!!m.fullscreen);
+          if (!m.viz) meterSet(0, 0, 0, 0);
+          break;
         case 'library-settings':
           if (m.open || (settingsOpen && !el.sheet.hidden)) librarySettingsSheet(m);
           break;
@@ -1102,6 +1153,7 @@
         case 'audio':
           // Během úprav v panelu platí hodnoty z panelu; odpověď nativní strany je nepřepíše.
           if (!editing || el.sheet.hidden) audioSettings = m.settings;
+          if (m.display) audioDisplay = m.display;
           if (m.open) openAudioSheet();
           break;
         case 'library-changed':

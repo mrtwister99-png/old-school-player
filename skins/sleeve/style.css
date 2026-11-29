@@ -247,3 +247,20 @@ body { font-family: Georgia, "Noto Serif", serif; color: #1d1b18; }
 .audio-row select { border: 1px solid #ddd4c4; border-radius: 10px; background: #fbf8f2; padding: 8px; font: inherit; }
 .audio-eq { margin: 6px 0; }
 .audio-band { color: #6f675c; }
+
+/* --- v0.6: jemná reakce na hudbu – záře obalu podle basů, prstenec pauzy podle úrovně ---
+   Bez pohybu a blikání: mění se jen intenzita stínu (vhodné i pro klidný režim). */
+.artwork-card {
+  box-shadow:
+    0 24px 48px -18px #0007,
+    0 0 calc(var(--bass) * 46px) calc(var(--bass) * 6px) hsl(var(--art-hue, 30) 70% 55% / calc(var(--bass) * .55));
+}
+.btn-play-pause {
+  box-shadow:
+    0 14px 30px -10px #000a,
+    0 0 0 calc(var(--level) * 7px) hsl(var(--art-hue, 30) 55% 45% / .35);
+}
+.player[data-motion="calm"] .artwork-card,
+.player[data-motion="calm"] .btn-play-pause { transition: box-shadow 400ms ease-out; }
+.player[data-view="library"] .btn-play-pause,
+.player[data-view="lyrics"] .btn-play-pause { box-shadow: none; }

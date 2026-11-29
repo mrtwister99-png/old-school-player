@@ -187,3 +187,18 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .display-sleep { white-space: nowrap; }
 .settings-root { display: flex; align-items: center; gap: 8px; }
 .settings-root .lib-text { flex: 1; min-width: 0; }
+
+/* ---------------------------------------------------------------- v0.6: skiny reagující na hudbu
+ * Proměnné na .player (0–1, ze skutečného PCM, synchronně s tím, co je slyšet):
+ *   --level (celková úroveň), --bass (< 250 Hz), --mid (250 Hz–4 kHz), --treble (> 4 kHz).
+ * Atributy: data-viz (on/off), data-motion (full/calm), data-size (normal/mini), data-fullscreen.
+ * Slot .meter je ve výchozím stavu skrytý – skin, který ho chce, si ho zobrazí. Skiny formátu v1
+ * bez měřiče se tak nezmění.
+ */
+.player { --level: 0; --bass: 0; --mid: 0; --treble: 0; }
+.meter { display: none; }
+.player[data-viz="off"] .meter { display: none !important; }
+.player[data-size="mini"] .artwork { display: none; }
+@media (prefers-reduced-motion: reduce) {
+  .meter-bar { transition: none !important; }
+}

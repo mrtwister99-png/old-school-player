@@ -110,6 +110,46 @@ class PlayerEngine(context: Context) {
     private var sleepMode = SleepMode.OFF
     private var sleepDeadline = 0L
 
+    // ---- měřič pro skiny (--level, --bass, --mid, --treble) ----
+    /** Měřit jen když ho UI opravdu zobrazuje (zapnuto + obrazovka viditelná). */
+    @Volatile var meterWanted = false
+
+    /** Hodnoty po blocích s koncovou pozicí v AudioTracku – vybírá se podle hlavy přehrávání. */
+    private class MeterSample(val session: Int, val frameEnd: Long, val v: FloatArray)
+    private val meterRing = ArrayDeque<MeterSample>()
+    @Volatile private var audibleHead = 0L
+    @Volatile private var audibleSession = 0
+    private var sessionCounter = 0
+    private val meterOut = FloatArray(4)
+    private var lastMeter = FloatArray(4)
+    private var lastMeterAt = 0L
+
+    /**
+     * Hodnoty měřiče pro to, co je právě SLYŠET (ne co se zapisuje do bufferu). Když nic nehraje,
+     * hodnoty plynule klesají k nule (pokles ~300 ms), takže metr se po pauze ustálí.
+     */
+    fun meterNow(): FloatArray {
+        val now = SystemClock.elapsedRealtime()
+        val playing = synchronized(lock) { status == Status.PLAYING }
+        var found: FloatArray? = null
+        if (playing) {
+            synchronized(meterRing) {
+                val head = audibleHead
+                val sess = audibleSession
+                found = meterRing.firstOrNull { it.session == sess && it.frameEnd >= head }?.v
+            }
+        }
+        val v = found
+        if (v != null) {
+            lastMeter = v.copyOf()
+        } else {
+            val k = kotlin.math.exp(-(now - lastMeterAt).coerceAtLeast(0) / 300.0).toFloat()
+            for (i in 0 until 4) lastMeter[i] *= k
+        }
+        lastMeterAt = now
+        return lastMeter.copyOf()
+    }
+
     /** Nastaví App, dokud se obnovuje uložená fronta (play z widgetu/sluchátek se odloží). */
     @Volatile var restorePending = false
     @Volatile private var playAfterRestore = false
@@ -619,13 +659,15 @@ class PlayerEngine(context: Context) {
     /** Hranice v relaci: od framu [start] AudioTracku hraje [uid] od své pozice [offset]. */
     private class Segment(val start: Long, val uid: Long, val offset: Long, val rate: Int, val ch: Int, val total: Long)
 
-    private class Session(val track: AudioTrack, val dsp: NativeDsp, val ch: Int) {
+    private class Session(val track: AudioTrack, val dsp: NativeDsp, val ch: Int, val rate: Int, val id: Int) {
         var written = 0L
+        val meter = cz.osp.player.core.NativeCore.nativeMeterNew(rate, ch)
         val segments = ArrayDeque<Segment>()
         var settingsVersion = -1
         fun release() {
             runCatching { track.release() }
             dsp.close()
+            cz.osp.player.core.NativeCore.nativeMeterFree(meter)
         }
     }
 
@@ -721,7 +763,7 @@ class PlayerEngine(context: Context) {
             .setTransferMode(AudioTrack.MODE_STREAM)
             .setBufferSizeInBytes(maxOf(minBuf * 2, quarterSecond))
             .build()
-        return Session(track, NativeDsp(src.rate, src.ch), src.ch)
+        return Session(track, NativeDsp(src.rate, src.ch), src.ch, src.rate, ++sessionCounter)
     }
 
     private fun applySettings(s: Session) {
@@ -737,6 +779,8 @@ class PlayerEngine(context: Context) {
     /** Posune slyšitelnou skladbu a pozici podle hlavy přehrávání. */
     private fun updateAudible(gen: Long, s: Session, headOverride: Long? = null) {
         val h = headOverride ?: head(s)
+        audibleHead = h
+        audibleSession = s.id
         var changed: Segment? = null
         while (s.segments.size > 1 && h >= s.segments[1].start) {
             s.segments.removeFirst()
@@ -983,6 +1027,13 @@ class PlayerEngine(context: Context) {
                     fadePos += n / cur.ch
                 }
                 s.dsp.process(buf, n, 1f)
+                if (meterWanted) {
+                    NativeCore.nativeMeterProcess(s.meter, buf, n, meterOut)
+                    synchronized(meterRing) {
+                        meterRing.addLast(MeterSample(s.id, s.written + n / s.ch, meterOut.copyOf()))
+                        while (meterRing.size > 100) meterRing.removeFirst() // ~2 s
+                    }
+                }
                 if (!writeAll(job.gen, s, buf, n)) {
                     abortSession(s)
                     return

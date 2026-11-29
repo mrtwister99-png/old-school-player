@@ -13,11 +13,12 @@ body { font-family: "Roboto Condensed", "Arial Narrow", system-ui, sans-serif; c
   grid-template-areas:
     "display   transport"
     "artwork   transport"
+    "meter     transport"
     "timeline  transport"
     "modes     transport"
     "views     views"
     "main      main";
-  grid-template-rows: auto auto auto auto auto 1fr;
+  grid-template-rows: auto auto auto auto auto auto 1fr;
   gap: 10px 12px;
   height: 100%;
   padding: 12px;
@@ -183,3 +184,42 @@ body { font-family: "Roboto Condensed", "Arial Narrow", system-ui, sans-serif; c
    (základní CSS v nich obal skrývá; v Decku by po něm zůstalo prázdné místo). */
 .player[data-view="library"] .artwork,
 .player[data-view="lyrics"] .artwork { display: block; }
+
+/* --- v0.6: ručičkový VU metr pod kazetou ------------------------------------ */
+.meter {
+  grid-area: meter;
+  display: block;
+  position: relative;
+  justify-self: center;
+  width: 150px;
+  height: 64px;
+  overflow: hidden;
+  border-radius: 75px 75px 6px 6px;
+  background:
+    /* červená zóna nad 0 VU */
+    conic-gradient(from 0deg at 50% 100%, transparent 0 20deg, #c0392b55 20deg 48deg, transparent 48deg 312deg, transparent 312deg),
+    /* rysky stupnice */
+    repeating-conic-gradient(from -48deg at 50% 100%, #1c1b19 0 0.6deg, transparent 0.6deg 8deg),
+    radial-gradient(circle at 50% 100%, #f6efd6 0 64px, #d7cfb4 65px);
+  box-shadow: inset 0 2px 6px #0006, 0 1px 0 #fff8;
+}
+.meter::after {
+  /* krytka středu ručky */
+  content: "";
+  position: absolute; left: 50%; bottom: -10px;
+  width: 26px; height: 26px; translate: -50% 0;
+  border-radius: 50%;
+  background: #3b3a36;
+}
+.meter-bar { display: none; }
+.meter-level {
+  display: block;
+  position: absolute; left: 50%; bottom: 2px;
+  width: 2px; height: 58px;
+  background: #1c1b19;
+  transform-origin: 50% 100%;
+  transform: translateX(-50%) rotate(calc(-48deg + var(--level) * 96deg));
+  transition: transform 60ms linear;
+}
+.player[data-motion="calm"] .meter-level { transition: transform 400ms ease-out; }
+.player[data-size="mini"] .meter, .player[data-size="mini"] .artwork { display: none; }
